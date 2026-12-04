@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:id="@+id/mainUi"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bar_bg"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="8dp">
+
+            <EditText
+                android:id="@+id/urlBar"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_urlbar"
+                android:hint="Search or enter address"
+                android:imeOptions="actionGo"
+                android:importantForAutofill="no"
+                android:inputType="textUri"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:selectAllOnFocus="true"
+                android:singleLine="true"
+                android:textColor="?android:textColorPrimary"
+                android:textColorHint="?android:textColorSecondary"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnReload"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="Reload"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="↻"
+                android:textColor="?android:textColorPrimary"
+                android:textSize="22sp" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progressTint="@color/pj_blue"
+            android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/webContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnBack"
+                style="@style/BottomBtn"
+                android:contentDescription="Back"
+                android:text="‹"
+                android:textSize="30sp" />
+
+            <TextView
+                android:id="@+id/btnForward"
+                style="@style/BottomBtn"
+                android:contentDescription="Forward"
+                android:text="›"
+                android:textSize="30sp" />
+
+            <TextView
+                android:id="@+id/btnHome"
+                style="@style/BottomBtn"
+                android:contentDescription="Home"
+                android:text="🏠" />
+
+            <TextView
+                android:id="@+id/btnMedia"
+                style="@style/BottomBtn"
+                android:contentDescription="Download media on this page"
+                android:text="⬇" />
+
+            <TextView
+                android:id="@+id/btnTabs"
+                style="@style/BottomBtn"
+                android:contentDescription="Tabs"
+                android:text="▢1" />
+
+            <TextView
+                android:id="@+id/btnMenu"
+                style="@style/BottomBtn"
+                android:contentDescription="Menu"
+                android:text="⋮"
+                android:textSize="26sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/fullscreenContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone" />
+</FrameLayout>

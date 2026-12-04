@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PJ Browser</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;
+       font-family:system-ui,-apple-system,Roboto,sans-serif;color:#fff;
+       background:linear-gradient(160deg,#0b1f5c 0%,#0a3a7a 55%,#1e9be0 130%)}
+  img{width:96px;height:96px;margin-top:12vh;filter:drop-shadow(0 6px 18px rgba(0,0,0,.45))}
+  h1{margin:14px 0 4px;font-size:28px;letter-spacing:.5px}
+  p.tag{margin:0 0 26px;opacity:.75;font-size:14px}
+  form{width:88%;max-width:520px}
+  input{width:100%;height:50px;border:0;border-radius:26px;padding:0 22px;font-size:16px;outline:none}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;width:88%;max-width:520px;margin-top:32px}
+  .grid a{display:flex;flex-direction:column;align-items:center;gap:6px;color:#fff;text-decoration:none;font-size:12px}
+  .grid span{width:52px;height:52px;border-radius:16px;background:rgba(255,255,255,.14);
+             display:flex;align-items:center;justify-content:center;font-size:24px}
+  footer{margin:auto 0 18px;padding-top:30px;font-size:12px;opacity:.6}
+</style>
+</head>
+<body>
+  <img src="logo.png" alt="PJ Browser">
+  <h1>PJ Browser</h1>
+  <p class="tag">Fast. Private. Download-ready.</p>
+  <form action="https://duckduckgo.com/" method="get">
+    <input type="search" name="q" placeholder="Search the web or type a URL" autocomplete="off">
+  </form>
+  <div class="grid">
+    <a href="https://en.wikipedia.org"><span>📚</span>Wikipedia</a>
+    <a href="https://archive.org"><span>🏛️</span>Archive</a>
+    <a href="https://commons.wikimedia.org"><span>🖼️</span>Commons</a>
+    <a href="https://www.jamendo.com"><span>🎵</span>Jamendo</a>
+    <a href="https://pixabay.com"><span>📷</span>Pixabay</a>
+    <a href="https://www.pexels.com"><span>🎬</span>Pexels</a>
+    <a href="https://news.ycombinator.com"><span>📰</span>News</a>
+    <a href="https://duckduckgo.com"><span>🔎</span>Search</a>
+  </div>
+  <footer>Tap ⬇ below to download video, audio &amp; images from any page</footer>
+</body>
+</html>

@@ -1,0 +1,7 @@
+<resources>
+    <color name="pj_blue">#1E9BE0</color>
+    <color name="pj_navy">#0B1F5C</color>
+    <color name="bar_bg">#F2F4F7</color>
+    <color name="urlbar_bg">#E1E5EA</color>
+    <color name="ic_launcher_background">#F0F0F0</color>
+</resources>
