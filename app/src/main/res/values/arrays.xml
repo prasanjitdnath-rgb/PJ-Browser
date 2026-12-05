@@ -22,6 +22,8 @@
         <item>1</item><item>1.25</item><item>1.5</item><item>2</item><item>3</item><item>4</item>
     </string-array>
     <string-array name="parallel_names"><item>1</item><item>2</item><item>3</item><item>4</item><item>5</item></string-array>
+    <string-array name="connections_names"><item>1 (no acceleration)</item><item>2</item><item>4</item><item>8</item><item>16</item></string-array>
+    <string-array name="connections_values"><item>1</item><item>2</item><item>4</item><item>8</item><item>16</item></string-array>
     <string-array name="dns_names">
         <item>Google DNS (8.8.8.8)</item>
         <item>Cloudflare (1.1.1.1)</item>

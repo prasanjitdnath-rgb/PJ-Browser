@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val handler = Handler(Looper.getMainLooper())
     private var internalNav = false
+    private var shortcutVersion = ShortcutStore.version
 
     private val fileChooser =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -148,7 +149,7 @@ class MainActivity : AppCompatActivity() {
 
         NetConfig.apply()
 
-        findViewById<View>(R.id.btnHome).setOnClickListener { current?.webView?.loadUrl(Prefs.home) }
+        findViewById<View>(R.id.btnHome).setOnClickListener { current?.webView?.let { loadUrlOrHome(it, Prefs.home) } }
         findViewById<View>(R.id.btnMedia).setOnClickListener { openMediaSheet() }
         findViewById<View>(R.id.btnMenu).setOnClickListener { showMenu(it) }
         findViewById<View>(R.id.btnTabs).setOnClickListener { openTabSwitcher() }
@@ -201,8 +202,13 @@ class MainActivity : AppCompatActivity() {
         BgPlay.toggle = { current?.webView?.evaluateJavascript(Scripts.TOGGLE, null) }
         BgPlay.query = { cb ->
             val t = current
-            if (t == null) cb(false, "")
-            else t.webView.evaluateJavascript(Scripts.IS_PLAYING) { r -> cb(r == "true", t.title) }
+            if (t == null) cb(null)
+            else t.webView.evaluateJavascript(Scripts.STATE) { r -> cb(parsePlayState(r, t.title)) }
+        }
+        BgPlay.command = { cmd, arg ->
+            current?.webView?.evaluateJavascript(
+                when (cmd) { "next" -> Scripts.NEXT; "prev" -> Scripts.PREV; else -> Scripts.seek(arg) }, null
+            )
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -255,10 +261,85 @@ class MainActivity : AppCompatActivity() {
             Prefs.put("pending_clear", false)
             tabs.forEach { it.webView.clearCache(true); it.webView.clearHistory() }
         }
+        if (ShortcutStore.version != shortcutVersion) { shortcutVersion = ShortcutStore.version; refreshHome() }
         tabs.forEach { t -> if (applyTabSettings(t) && t === current && t.url.startsWith("http")) t.webView.reload() }
         current?.webView?.onResume()
         applyFullscreen()
         updateUi()
+    }
+
+    private fun parsePlayState(raw: String?, fallbackTitle: String): PlayState? {
+        return try {
+            val str = JSONTokener(raw ?: "null").nextValue() as? String ?: return null
+            val o = JSONObject(str)
+            PlayState(
+                playing = o.optBoolean("p"),
+                posMs = (o.optDouble("pos", 0.0) * 1000).toLong(),
+                durMs = (o.optDouble("dur", 0.0) * 1000).toLong(),
+                rate = o.optDouble("rate", 1.0).toFloat(),
+                title = o.optString("title").ifBlank { fallbackTitle },
+                artist = o.optString("artist"),
+                art = o.optString("art"),
+                hasNext = o.optBoolean("next"),
+                hasPrev = o.optBoolean("prev"),
+                hasMedia = o.optBoolean("has")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isHomeUrl(u: String) = u == HOME || u.startsWith("data:text/html")
+
+    private fun loadUrlOrHome(wv: WebView, url: String) {
+        if (url == HOME) wv.loadDataWithBaseURL(HOME, HomePage.render(this), "text/html", "utf-8", HOME)
+        else wv.loadUrl(url)
+    }
+
+    private fun refreshHome() {
+        tabs.filter { isHomeUrl(it.url) }.forEach { loadUrlOrHome(it.webView, HOME) }
+    }
+
+    private fun showShortcutDialog(existing: Shortcut?) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(10), dp(22), 0) }
+        val name = EditText(this).apply { setText(existing?.name ?: ""); hint = "Name"; setSingleLine() }
+        val url = EditText(this).apply {
+            setText(existing?.url ?: ""); hint = "Website address (https://...)"; setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        box.addView(name); box.addView(url)
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "Add shortcut" else "Edit shortcut")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val u = url.text.toString().trim()
+                if (u.isEmpty()) return@setPositiveButton
+                val fixed = ShortcutStore.normalizeUrl(u)
+                val n = name.text.toString().trim().ifEmpty { Uri.parse(fixed).host ?: fixed }
+                if (existing == null) ShortcutStore.add(this, n, fixed) else ShortcutStore.update(this, existing, n, fixed)
+                shortcutVersion = ShortcutStore.version
+                refreshHome()
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun shortcutMenu(sc: Shortcut) {
+        AlertDialog.Builder(this).setTitle(sc.name)
+            .setItems(arrayOf("Open in new tab", "Open in private tab", "Edit", "Delete", "Copy link")) { _, i ->
+                when (i) {
+                    0 -> createTab(sc.url)
+                    1 -> createTab(sc.url, true)
+                    2 -> showShortcutDialog(sc)
+                    3 -> AlertDialog.Builder(this).setTitle("Delete shortcut?").setMessage(sc.name)
+                        .setPositiveButton("Delete") { _, _ ->
+                            ShortcutStore.remove(this, sc)
+                            shortcutVersion = ShortcutStore.version
+                            refreshHome()
+                        }
+                        .setNegativeButton("Cancel", null).show()
+                    4 -> copyText(sc.url)
+                }
+            }.show()
     }
 
     private fun startInternal(i: Intent) {
@@ -278,6 +359,7 @@ class MainActivity : AppCompatActivity() {
         BgPlay.pauseAll = null
         BgPlay.toggle = null
         BgPlay.query = null
+        BgPlay.command = null
         if (isFinishing && Prefs.clearOnExit) {
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
@@ -359,6 +441,7 @@ class MainActivity : AppCompatActivity() {
                     null, "http", "https", "file", "about", "data", "blob" -> return false
                     "pj" -> {
                         if (u.host == "search") view.loadUrl(Prefs.searchUrl(u.getQueryParameter("q") ?: ""))
+                        if (u.host == "addshortcut") showShortcutDialog(null)
                         return true
                     }
                 }
@@ -375,6 +458,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.isForMainFrame && request.url.toString() == HOME) {
+                    return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(HomePage.render(this@MainActivity).toByteArray()))
+                }
                 val host = request.url.host ?: ""
                 if (AdBlocker.enabled && AdBlocker.isBlocked(host)) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
@@ -453,7 +539,7 @@ class MainActivity : AppCompatActivity() {
 
         tabs.add(tab)
         switchTo(tab)
-        wv.loadUrl(url)
+        loadUrlOrHome(wv, url)
         return tab
     }
 
@@ -536,7 +622,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateUi() {
         val tab = current ?: return
         if (!urlBar.hasFocus()) {
-            urlBar.setText(if (tab.url == HOME || tab.url.isEmpty()) "" else tab.url)
+            urlBar.setText(if (isHomeUrl(tab.url) || tab.url.isEmpty()) "" else tab.url)
         }
         siteIcon.setImageResource(if (tab.url.startsWith("https")) R.drawable.ic_lock else R.drawable.ic_tune)
         btnReload.setImageResource(if (tab.loading) R.drawable.ic_close else R.drawable.ic_refresh)
@@ -737,6 +823,11 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
             WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                if (isHomeUrl(tab.url)) {
+                    if (extra.startsWith("pj://")) return true
+                    val sc = ShortcutStore.find(this, extra)
+                    if (sc != null) { shortcutMenu(sc); return true }
+                }
                 AlertDialog.Builder(this)
                     .setItems(arrayOf("Open in new tab", "Open in private tab", "Download link", "Copy link")) { _, i ->
                         when (i) {
@@ -855,25 +946,44 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        fun openSaved(m: SniffedMedia, task: DownloadTask) {
+            startInternal(
+                Intent(this, PlayerActivity::class.java)
+                    .putExtra("uri", task.savedUri).putExtra("kind", m.kind.name).putExtra("title", task.fileName)
+            )
+        }
+
         adapter = MediaAdapter(
             shown,
-            onPlay = { m ->
-                startInternal(
+            onPlay = { m, task ->
+                if (task != null && task.state == DlState.DONE && task.savedUri != null) openSaved(m, task)
+                else startInternal(
                     Intent(this, PlayerActivity::class.java)
                         .putExtra("uri", m.url).putExtra("kind", m.kind.name).putExtra("title", m.name)
                         .putExtra("referer", tab.url).putExtra("ua", ua)
                         .putExtra("cookie", CookieManager.getInstance().getCookie(m.url))
                 )
             },
-            onDownload = { m -> download(m, tab); announceDownloads(1) }
+            onAction = { m, task ->
+                when (task?.state) {
+                    DlState.RUNNING, DlState.QUEUED -> DownloadEngine.pause(task!!.id)
+                    DlState.PAUSED, DlState.FAILED -> DownloadEngine.resume(task!!.id)
+                    DlState.DONE -> {
+                        if (task!!.savedUri != null) openSaved(m, task)
+                    }
+                    else -> download(m, tab)
+                }
+            }
         )
+        scope.launch { DownloadEngine.tasks.collect { adapter.submitTasks(it) } }
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
         list.layoutParams.height = if (all.size > 4) dp(380) else ViewGroup.LayoutParams.WRAP_CONTENT
         chips.forEach { (k, tv) -> tv.setOnClickListener { filter = k; applyFilter() } }
         btnAll.setOnClickListener {
-            shown.forEach { download(it, tab) }
-            announceDownloads(shown.size)
+            val todo = shown.filter { DownloadEngine.taskFor(it.url)?.state != DlState.DONE }
+            todo.forEach { download(it, tab) }
+            announceDownloads(todo.size)
             dialog.dismiss()
         }
         dialog.setOnDismissListener { scope.cancel() }

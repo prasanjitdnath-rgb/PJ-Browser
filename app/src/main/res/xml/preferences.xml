@@ -13,6 +13,10 @@
             app:key="search_custom"
             app:summary="Used when the engine is “Custom”. Put %s where the search words go, e.g. https://example.com/?q=%s"
             app:title="Custom search URL" />
+        <Preference
+            app:key="reset_shortcuts"
+            app:summary="Long-press a shortcut on the home page to edit or delete it, tap Add to create one. This restores the default shortcuts."
+            app:title="Reset home shortcuts" />
         <EditTextPreference
             app:key="homepage"
             app:summary="Leave empty to use the PJ Browser start page"
@@ -111,6 +115,13 @@
             app:key="max_parallel"
             app:title="Simultaneous downloads"
             app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:defaultValue="8"
+            app:entries="@array/connections_names"
+            app:entryValues="@array/connections_values"
+            app:key="connections"
+            app:summary="Accelerated downloads: each file is split into parts fetched in parallel (like IDM). More is faster, but some servers limit it. Current: %s"
+            app:title="Connections per download" />
         <Preference
             app:key="download_location"
             app:selectable="false"

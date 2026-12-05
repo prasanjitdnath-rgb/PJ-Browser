@@ -87,7 +87,11 @@ class DownloadAdapter(
         }
         return when (t.state) {
             DlState.QUEUED -> "Queued"
-            DlState.RUNNING -> listOf(if (pct >= 0) "$pct%" else "...", size).filter { it.isNotEmpty() }.joinToString(" \u2022 ")
+            DlState.RUNNING -> {
+                val eta = if (t.speedBps > 0 && t.total > 0 && !t.isHls) " \u2022 ETA " + Naming.fmtEta((t.total - t.downloaded) / t.speedBps) else ""
+                val speed = if (t.speedBps > 0) " \u2022 " + Naming.fmtSpeed(t.speedBps) else ""
+                listOf(if (pct >= 0) "$pct%" else "...", size).filter { it.isNotEmpty() }.joinToString(" \u2022 ") + speed + eta
+            }
             DlState.PAUSED -> "Paused \u2022 " + (if (pct >= 0) "$pct%" else size)
             DlState.DONE -> "Saved \u2022 ${Naming.fmtBytes(t.total.coerceAtLeast(0))}"
             DlState.FAILED -> "Failed: ${t.error ?: "unknown error"} (tap \u25B6 to retry)"

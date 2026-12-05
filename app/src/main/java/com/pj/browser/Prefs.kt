@@ -64,6 +64,7 @@ object Prefs {
     val holdEnabled: Boolean get() = bool("hold_speed_enabled", true)
     val holdSpeed: Float get() = str("hold_speed", "3").toFloatOrNull() ?: 3f
     val defaultSpeed: Float get() = str("default_speed", "1").toFloatOrNull() ?: 1f
+    val connections: Int get() = (str("connections", "8").toIntOrNull() ?: 8).coerceIn(1, 32)
     val maxParallel: Int get() = (str("max_parallel", "3").toIntOrNull() ?: 3).coerceIn(1, 8)
 
     // network

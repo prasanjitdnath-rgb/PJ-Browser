@@ -18,6 +18,9 @@
   .grid a{display:flex;flex-direction:column;align-items:center;gap:6px;color:#fff;text-decoration:none;font-size:12px}
   .grid span{width:52px;height:52px;border-radius:16px;background:rgba(255,255,255,.14);
              display:flex;align-items:center;justify-content:center;font-size:24px}
+  .grid span{background-size:60% 60%;background-position:center;background-repeat:no-repeat}
+  .grid .ltr{font-style:normal;font-weight:700;font-size:22px}
+  .grid a{min-width:0;text-align:center;word-break:break-word}
   footer{margin:auto 0 18px;padding-top:30px;font-size:12px;opacity:.6}
 </style>
 </head>
@@ -29,6 +32,7 @@
     <input type="search" name="q" placeholder="Search the web or type a URL" autocomplete="off">
   </form>
   <div class="grid">
+<!--TILES-->
     <a href="https://en.wikipedia.org"><span>📚</span>Wikipedia</a>
     <a href="https://archive.org"><span>🏛️</span>Archive</a>
     <a href="https://commons.wikimedia.org"><span>🖼️</span>Commons</a>
@@ -37,7 +41,8 @@
     <a href="https://www.pexels.com"><span>🎬</span>Pexels</a>
     <a href="https://news.ycombinator.com"><span>📰</span>News</a>
     <a href="https://www.bing.com"><span>🔎</span>Bing</a>
+<!--/TILES-->
   </div>
-  <footer>Tap ⬇ below to download video, audio &amp; images from any page</footer>
+  <footer>Tap the ⬇ button in the top bar to download video, audio &amp; images &bull; Long-press a shortcut to edit or delete</footer>
 </body>
 </html>

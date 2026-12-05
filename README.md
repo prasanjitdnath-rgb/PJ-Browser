@@ -27,6 +27,19 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.3.0
+
+- **Editable home shortcuts** – long-press a shortcut: Open in new / private tab, **Edit**, **Delete**, Copy link; tap **Add** to create
+  new ones (site icons are picked up automatically). The "Download link" entry was removed from the home page menu.
+- **Live download state in the media list** – tap the blue button: progress bar, size and **speed** appear in the row, the button turns
+  into **Pause** (then Resume); at 100% it becomes a green **Done** check and the preview button becomes **Play / View**.
+- **Download speed + ETA** in the media list and the Downloads page.
+- **IDM-style acceleration engine** – multi-connection segmented downloads over HTTP Range requests (default 8 connections per file,
+  1-16 in Settings), dynamic re-splitting of the biggest running segment so every connection stays busy, pooled / reused connections,
+  per-segment resume (even after a restart), single-stream fallback for servers without Range, parallel HLS segment fetching.
+- **Background play notification** – artwork, live progress bar (position / duration), Previous, Play/Pause, Next and Stop, also on the
+  lock screen. Previous / Next use the website's own track controls (YouTube Music, Spotify Web...) and otherwise skip 10 s.
+
 ## What's new in 1.2.0
 
 - **Top tool bar only** (no bottom bar): Home · address pill (site icon, refresh/stop) · media download (with count badge) · tabs · menu.

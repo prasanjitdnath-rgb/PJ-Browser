@@ -39,5 +39,6 @@ data class DownloadTask(
     val downloaded: Long = 0,
     val error: String? = null,
     val savedUri: String? = null,
-    val isHls: Boolean = false
+    val isHls: Boolean = false,
+    val speedBps: Long = 0
 )

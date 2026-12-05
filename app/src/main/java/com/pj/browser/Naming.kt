@@ -60,4 +60,10 @@ object Naming {
         while (v >= 1024 && i < units.size - 1) { v /= 1024; i++ }
         return String.format("%.1f %s", v, units[i])
     }
+
+    fun fmtSpeed(bps: Long): String = fmtBytes(bps) + "/s"
+
+    fun fmtEta(seconds: Long): String =
+        if (seconds >= 3600) String.format("%d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+        else String.format("%d:%02d", seconds / 60, seconds % 60)
 }

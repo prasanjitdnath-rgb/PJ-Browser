@@ -73,6 +73,12 @@ class SettingsActivity : AppCompatActivity() {
                 true
             }
 
+            findPreference<Preference>("reset_shortcuts")?.setOnPreferenceClickListener {
+                ShortcutStore.reset(requireContext())
+                Toast.makeText(requireContext(), "Home shortcuts restored", Toast.LENGTH_SHORT).show()
+                true
+            }
+
             findPreference<Preference>("reset_settings")?.setOnPreferenceClickListener {
                 AlertDialog.Builder(requireContext())
                     .setTitle("Reset all settings?")

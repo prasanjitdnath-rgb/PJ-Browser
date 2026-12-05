@@ -8,12 +8,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,16 +27,38 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Download manager: parallel queue, pause/resume (HTTP Range), plain HLS (.m3u8) downloads,
- * persistence across app restarts. Encrypted/DRM streams are intentionally not supported.
+ * Download manager with an IDM-style acceleration engine:
+ *  - the file is split into several segments downloaded in parallel over separate connections
+ *    using HTTP Range requests (multi-part / multi-threaded);
+ *  - dynamic segmentation: whenever a connection finishes, it takes over half of the largest
+ *    segment that is still running, so every connection stays busy until the very end;
+ *  - connections are pooled and reused (keep-alive / HTTP/2) by one shared HTTP client;
+ *  - segment positions are saved, so pause / resume (even after an app restart) continues exactly
+ *    where each segment stopped;
+ *  - servers without Range support fall back to a single stream; HLS (.m3u8) downloads fetch
+ *    several segments at once.
+ * Encrypted / DRM streams are intentionally not supported.
  */
 object DownloadEngine {
+    private const val MIN_MULTI = 1L * 1024 * 1024
+    private const val MIN_SEG = 1L * 1024 * 1024
+    private const val MIN_SPLIT = 512L * 1024
+
+    private class Seg(val start: Long, @Volatile var end: Long, @Volatile var pos: Long) {
+        @Volatile var active = false
+        fun remaining(): Long = maxOf(0L, end - pos + 1)
+    }
+
+    private class Probe(val total: Long, val rangeOk: Boolean, val ctype: String?, val cdName: String?)
+
     private lateinit var app: Context
     private val lock = Any()
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
@@ -39,7 +66,7 @@ object DownloadEngine {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<Long, Job>()
-    private val calls = ConcurrentHashMap<Long, Call>()
+    private val calls = ConcurrentHashMap<Long, MutableSet<Call>>()
     private val idGen = AtomicLong(System.currentTimeMillis())
 
     private val client: OkHttpClient by lazy {
@@ -48,6 +75,7 @@ object DownloadEngine {
             .followSslRedirects(true)
             .dns(DnsManager.okDns)
             .proxySelector(UserProxy.selector)
+            .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -88,8 +116,8 @@ object DownloadEngine {
         val t = get(id) ?: return
         if (t.state != DlState.RUNNING && t.state != DlState.QUEUED) return
         setState(id, DlState.PAUSED)
-        calls[id]?.cancel()
         jobs[id]?.cancel()
+        cancelCalls(id)
     }
 
     fun resume(id: Long) {
@@ -101,9 +129,10 @@ object DownloadEngine {
 
     fun remove(id: Long, deleteFile: Boolean) {
         val t = get(id) ?: return
-        calls[id]?.cancel()
         jobs[id]?.cancel()
+        cancelCalls(id)
         partFile(id).delete()
+        metaFile(id).delete()
         if (deleteFile && t.savedUri != null) Storage.delete(app, t.savedUri)
         synchronized(lock) { _tasks.value = _tasks.value.filter { it.id != id } }
         persist()
@@ -119,6 +148,9 @@ object DownloadEngine {
         persist()
     }
 
+    /** Latest task (any state) for a URL, or null. */
+    fun taskFor(url: String): DownloadTask? = _tasks.value.lastOrNull { it.url == url }
+
     // ---------- internals ----------
 
     private fun get(id: Long): DownloadTask? = _tasks.value.firstOrNull { it.id == id }
@@ -128,12 +160,27 @@ object DownloadEngine {
     }
 
     private fun setState(id: Long, state: DlState, error: String? = null) {
-        update(id) { it.copy(state = state, error = error) }
+        update(id) { it.copy(state = state, error = error, speedBps = 0) }
         persist()
     }
 
     private fun partFile(id: Long): File =
         File(app.filesDir, "parts").apply { mkdirs() }.let { File(it, "$id.part") }
+
+    private fun metaFile(id: Long): File =
+        File(app.filesDir, "parts").apply { mkdirs() }.let { File(it, "$id.meta") }
+
+    private fun track(id: Long, call: Call) {
+        calls.getOrPut(id) { Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>()) }.add(call)
+    }
+
+    private fun untrack(id: Long, call: Call) {
+        calls[id]?.remove(call)
+    }
+
+    private fun cancelCalls(id: Long) {
+        calls[id]?.forEach { it.cancel() }
+    }
 
     private fun schedule() {
         var started = false
@@ -158,7 +205,7 @@ object DownloadEngine {
     }
 
     private fun start(id: Long) {
-        update(id) { it.copy(state = DlState.RUNNING, error = null) }
+        update(id) { it.copy(state = DlState.RUNNING, error = null, speedBps = 0) }
         jobs[id] = scope.launch {
             try {
                 val t = get(id) ?: return@launch
@@ -177,59 +224,249 @@ object DownloadEngine {
         }
     }
 
-    private fun request(t: DownloadTask, url: String, range: Long = 0): Request =
+    private fun request(t: DownloadTask, url: String, rangeFrom: Long = -1, rangeTo: Long = -1): Request =
         Request.Builder().url(url).apply {
             t.userAgent?.let { header("User-Agent", it) }
             t.referer?.let { if (it.startsWith("http")) header("Referer", it) }
             t.cookie?.let { if (it.isNotBlank()) header("Cookie", it) }
-            if (range > 0) header("Range", "bytes=$range-")
+            header("Accept-Encoding", "identity") // keeps byte ranges exact
+            if (rangeFrom >= 0) header("Range", if (rangeTo >= 0) "bytes=$rangeFrom-$rangeTo" else "bytes=$rangeFrom-")
         }.build()
+
+    // ---------- HTTP: probe, then multi-connection or single stream ----------
+
+    private fun probe(t: DownloadTask): Probe {
+        val call = client.newCall(request(t, t.url, 0, 0))
+        track(t.id, call)
+        return try {
+            call.execute().use { r ->
+                val ctype = r.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+                val cd = Naming.fromContentDisposition(r.header("Content-Disposition"))
+                when {
+                    r.code == 206 -> {
+                        val total = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L
+                        Probe(total, total > 0, ctype, cd)
+                    }
+                    r.isSuccessful -> Probe(r.body?.contentLength() ?: -1L, false, ctype, cd)
+                    else -> throw IOException("HTTP ${r.code}")
+                }
+            }
+        } finally {
+            untrack(t.id, call)
+        }
+    }
 
     private suspend fun runHttp(t: DownloadTask) {
         val part = partFile(t.id)
-        var offset = if (part.exists()) part.length() else 0L
-        val call = client.newCall(request(t, t.url, offset))
-        calls[t.id] = call
-        call.execute().use { resp ->
-            if (resp.code == 416) {
-                part.delete()
-                update(t.id) { it.copy(downloaded = 0) }
-                throw IOException("Server rejected resume - tap retry to restart")
-            }
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            val body = resp.body ?: throw IOException("Empty response")
-            val ctype = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
-            if (t.kind != MediaKind.OTHER && ctype == "text/html") {
-                throw IOException("Server returned a web page instead of a file")
-            }
-            val append = resp.code == 206 && offset > 0
-            if (!append) offset = 0
-            val total = if (body.contentLength() >= 0) body.contentLength() + offset else -1L
-            val name = Naming.ensureExtension(Naming.fromContentDisposition(resp.header("Content-Disposition")) ?: t.fileName, ctype)
-            update(t.id) { it.copy(total = total, downloaded = offset, fileName = name) }
+        val pr = probe(t)
+        if (t.kind != MediaKind.OTHER && pr.ctype == "text/html") {
+            throw IOException("Server returned a web page instead of a file")
+        }
+        val name = Naming.ensureExtension(pr.cdName ?: t.fileName, pr.ctype)
+        update(t.id) { it.copy(fileName = name, total = pr.total) }
 
-            var done = offset
-            var lastUi = 0L
-            body.byteStream().use { input ->
-                FileOutputStream(part, append).use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastUi > 300) {
-                            lastUi = now
-                            update(t.id) { it.copy(downloaded = done) }
+        val conns = Prefs.connections
+        if (pr.rangeOk && pr.total >= MIN_MULTI && conns > 1) runMulti(t, part, pr.total, conns)
+        else runSingle(t, part, pr)
+        complete(t.id, part, name, pr.ctype)
+    }
+
+    private suspend fun runSingle(t: DownloadTask, part: File, pr: Probe) {
+        metaFile(t.id).delete()
+        var offset = if (pr.rangeOk && part.exists()) part.length() else 0L
+        if (pr.total in 1..offset) offset = 0
+        if (offset == 0L) part.delete()
+        val call = client.newCall(request(t, t.url, if (offset > 0) offset else -1))
+        track(t.id, call)
+        try {
+            call.execute().use { resp ->
+                if (resp.code == 416) {
+                    part.delete()
+                    throw IOException("Server rejected resume - tap retry to restart")
+                }
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                val body = resp.body ?: throw IOException("Empty response")
+                val append = resp.code == 206 && offset > 0
+                if (!append) offset = 0
+                val total = if (body.contentLength() >= 0) body.contentLength() + offset else -1L
+                update(t.id) { it.copy(total = total, downloaded = offset) }
+
+                var done = offset
+                var lastUi = System.nanoTime()
+                var lastDone = done
+                var ema = 0.0
+                body.byteStream().use { input ->
+                    FileOutputStream(part, append).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            val now = System.nanoTime()
+                            if (now - lastUi > 300_000_000L) {
+                                val inst = (done - lastDone) * 1e9 / (now - lastUi)
+                                ema = if (ema == 0.0) inst else ema * 0.7 + inst * 0.3
+                                lastUi = now
+                                lastDone = done
+                                update(t.id) { it.copy(downloaded = done, speedBps = ema.toLong()) }
+                            }
                         }
                     }
                 }
             }
-            complete(t.id, part, name, ctype)
+        } finally {
+            untrack(t.id, call)
         }
     }
+
+    /** IDM-style: N parallel range connections + dynamic re-splitting of the largest running segment. */
+    private suspend fun runMulti(t: DownloadTask, part: File, total: Long, conns: Int) {
+        val metaFile = metaFile(t.id)
+        val segs = ArrayList<Seg>()
+        val saved = loadMeta(metaFile, total)
+        if (saved != null && part.exists() && part.length() == total) {
+            saved.forEach { segs.add(Seg(it[0], it[1], it[2])) }
+        } else {
+            part.delete()
+            RandomAccessFile(part, "rw").use { it.setLength(total) }
+            val n = minOf(conns.toLong(), maxOf(1L, total / MIN_SEG)).toInt().coerceAtLeast(1)
+            val size = total / n
+            for (i in 0 until n) {
+                val s = i * size
+                val e = if (i == n - 1) total - 1 else s + size - 1
+                segs.add(Seg(s, e, s))
+            }
+        }
+
+        fun doneBytes(): Long = synchronized(segs) { total - segs.sumOf { it.remaining() } }
+
+        fun saveMeta() {
+            val json = synchronized(segs) {
+                val arr = JSONArray()
+                segs.forEach { arr.put(JSONArray().put(it.start).put(it.end).put(it.pos)) }
+                JSONObject().put("total", total).put("segs", arr).toString()
+            }
+            metaFile.writeText(json)
+        }
+
+        /** An idle segment, or half of the largest running one. */
+        fun next(): Seg? = synchronized(segs) {
+            val idle = segs.firstOrNull { !it.active && it.remaining() > 0 }
+            if (idle != null) {
+                idle.active = true
+                idle
+            } else {
+                val victim = segs.filter { it.active }.maxByOrNull { it.remaining() }
+                if (victim == null || victim.remaining() < MIN_SPLIT * 2) null
+                else {
+                    val mid = victim.pos + victim.remaining() / 2
+                    val ns = Seg(mid, victim.end, mid)
+                    ns.active = true
+                    victim.end = mid - 1
+                    segs.add(ns)
+                    ns
+                }
+            }
+        }
+
+        update(t.id) { it.copy(total = total, downloaded = doneBytes()) }
+        val raf = RandomAccessFile(part, "rw")
+        val ch = raf.channel
+
+        suspend fun downloadSeg(s: Seg) {
+            var attempts = 0
+            while (s.pos <= s.end) {
+                currentCoroutineContext().ensureActive()
+                val call = client.newCall(request(t, t.url, s.pos, s.end))
+                track(t.id, call)
+                try {
+                    call.execute().use { r ->
+                        if (r.code != 206) throw IOException("Server stopped honouring ranges (HTTP ${r.code})")
+                        val body = r.body ?: throw IOException("Empty response")
+                        val buf = ByteArray(64 * 1024)
+                        body.byteStream().use { input ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val limit = s.end
+                                if (s.pos > limit) break
+                                val want = minOf(buf.size.toLong(), limit - s.pos + 1).toInt()
+                                val n = input.read(buf, 0, want)
+                                if (n < 0) break
+                                ch.write(ByteBuffer.wrap(buf, 0, n), s.pos)
+                                s.pos += n
+                            }
+                        }
+                    }
+                    if (s.pos <= s.end) throw IOException("Connection closed early")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    if (get(t.id)?.state != DlState.RUNNING) throw CancellationException("stopped")
+                    if (++attempts > 4) throw e
+                    delay(600L * attempts)
+                } finally {
+                    untrack(t.id, call)
+                }
+            }
+        }
+
+        suspend fun worker() {
+            while (true) {
+                val s = next() ?: break
+                try {
+                    downloadSeg(s)
+                } finally {
+                    s.active = false
+                }
+            }
+        }
+
+        try {
+            coroutineScope {
+                val ticker = launch {
+                    var lastDone = doneBytes()
+                    var lastT = System.nanoTime()
+                    var metaT = lastT
+                    var ema = 0.0
+                    while (true) {
+                        delay(300)
+                        val now = System.nanoTime()
+                        val done = doneBytes()
+                        val inst = (done - lastDone) * 1e9 / (now - lastT)
+                        ema = if (ema == 0.0) inst else ema * 0.7 + inst * 0.3
+                        lastDone = done
+                        lastT = now
+                        update(t.id) { it.copy(downloaded = done, speedBps = ema.toLong()) }
+                        if (now - metaT > 2_000_000_000L) { saveMeta(); metaT = now }
+                    }
+                }
+                (1..conns).map { async { worker() } }.awaitAll()
+                ticker.cancel()
+            }
+        } finally {
+            try { saveMeta() } catch (_: Exception) {}
+            try { raf.close() } catch (_: Exception) {}
+        }
+        if (doneBytes() < total) throw IOException("Download incomplete")
+        update(t.id) { it.copy(downloaded = total) }
+        metaFile.delete()
+    }
+
+    private fun loadMeta(f: File, total: Long): List<LongArray>? {
+        return try {
+            if (!f.exists()) return null
+            val o = JSONObject(f.readText())
+            if (o.getLong("total") != total) return null
+            val arr = o.getJSONArray("segs")
+            (0 until arr.length()).map { val a = arr.getJSONArray(it); longArrayOf(a.getLong(0), a.getLong(1), a.getLong(2)) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---------- HLS ----------
 
     private suspend fun runHls(t: DownloadTask) {
         val part = partFile(t.id)
@@ -258,12 +495,28 @@ object DownloadEngine {
         val name = t.fileName.substringBeforeLast('.', t.fileName) + "." + ext
         update(t.id) { it.copy(total = segments.size.toLong(), downloaded = 0, fileName = name) }
 
+        var bytes = 0L
+        var lastBytes = 0L
+        var lastT = System.nanoTime()
+        var ema = 0.0
         FileOutputStream(part).use { out ->
-            if (mapUri != null) copyUrl(t, resolve(playlistUrl, mapUri), out)
-            segments.forEachIndexed { i, seg ->
+            if (mapUri != null) {
+                val init = fetchBytes(t, resolve(playlistUrl, mapUri))
+                out.write(init)
+                bytes += init.size
+            }
+            var done = 0
+            for (batch in segments.chunked(Prefs.connections.coerceIn(2, 8))) {
                 currentCoroutineContext().ensureActive()
-                copyUrl(t, seg, out)
-                update(t.id) { it.copy(downloaded = (i + 1).toLong()) }
+                val datas = coroutineScope { batch.map { seg -> async { fetchBytes(t, seg) } }.awaitAll() }
+                datas.forEach { out.write(it); bytes += it.size }
+                done += batch.size
+                val now = System.nanoTime()
+                val inst = (bytes - lastBytes) * 1e9 / (now - lastT)
+                ema = if (ema == 0.0) inst else ema * 0.6 + inst * 0.4
+                lastBytes = bytes
+                lastT = now
+                update(t.id) { it.copy(downloaded = done.toLong(), speedBps = ema.toLong()) }
             }
         }
         complete(t.id, part, name, if (ext == "mp4") "video/mp4" else "video/mp2t")
@@ -274,19 +527,27 @@ object DownloadEngine {
 
     private fun fetchText(t: DownloadTask, url: String): String {
         val call = client.newCall(request(t, url))
-        calls[t.id] = call
-        call.execute().use { r ->
-            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
-            return r.body?.string() ?: throw IOException("Empty playlist")
+        track(t.id, call)
+        return try {
+            call.execute().use { r ->
+                if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                r.body?.string() ?: throw IOException("Empty playlist")
+            }
+        } finally {
+            untrack(t.id, call)
         }
     }
 
-    private fun copyUrl(t: DownloadTask, url: String, out: OutputStream) {
+    private fun fetchBytes(t: DownloadTask, url: String): ByteArray {
         val call = client.newCall(request(t, url))
-        calls[t.id] = call
-        call.execute().use { r ->
-            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
-            r.body?.byteStream()?.use { it.copyTo(out) } ?: throw IOException("Empty segment")
+        track(t.id, call)
+        return try {
+            call.execute().use { r ->
+                if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                r.body?.bytes() ?: throw IOException("Empty segment")
+            }
+        } finally {
+            untrack(t.id, call)
         }
     }
 
@@ -296,8 +557,12 @@ object DownloadEngine {
         val mime = Naming.mimeFor(name, ctype, t.kind)
         val uri = Storage.save(app, part, name, mime, t.kind)
         part.delete()
+        metaFile(id).delete()
         update(id) {
-            it.copy(state = DlState.DONE, savedUri = uri, fileName = name, total = size, downloaded = size, isHls = false, error = null)
+            it.copy(
+                state = DlState.DONE, savedUri = uri, fileName = name, total = size, downloaded = size,
+                isHls = false, error = null, speedBps = 0
+            )
         }
         persist()
     }
