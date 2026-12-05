@@ -10,43 +10,88 @@
         android:background="@color/bar_bg"
         android:orientation="vertical">
 
+        <!-- Top bar: address pill (with refresh) + tabs button -->
         <LinearLayout
+            android:id="@+id/topBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="8dp">
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="6dp">
 
-            <EditText
-                android:id="@+id/urlBar"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_urlbar"
-                android:hint="Search or enter address"
-                android:imeOptions="actionGo"
-                android:importantForAutofill="no"
-                android:inputType="textUri"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:selectAllOnFocus="true"
-                android:singleLine="true"
-                android:textColor="?android:textColorPrimary"
-                android:textColorHint="?android:textColorSecondary"
-                android:textSize="15sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/btnReload"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                <ImageView
+                    android:id="@+id/siteIcon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginStart="14dp"
+                    android:contentDescription="Site"
+                    android:src="@drawable/ic_search" />
+
+                <EditText
+                    android:id="@+id/urlBar"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:hint="Search or enter address"
+                    android:imeOptions="actionGo"
+                    android:importantForAutofill="no"
+                    android:inputType="textUri"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="4dp"
+                    android:selectAllOnFocus="true"
+                    android:singleLine="true"
+                    android:textColor="?android:textColorPrimary"
+                    android:textColorHint="?android:textColorSecondary"
+                    android:textSize="15sp" />
+
+                <ImageButton
+                    android:id="@+id/btnReload"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Refresh"
+                    android:src="@drawable/ic_refresh" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/btnTabs"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="2dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
-                android:contentDescription="Reload"
-                android:focusable="true"
-                android:gravity="center"
-                android:text="↻"
-                android:textColor="?android:textColorPrimary"
-                android:textSize="22sp" />
+                android:contentDescription="Tabs"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_tabs" />
+
+                <TextView
+                    android:id="@+id/tabCount"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:text="1"
+                    android:textColor="?android:textColorPrimary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
         </LinearLayout>
 
         <ProgressBar
@@ -64,49 +109,150 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
+        <!-- Bottom bar -->
         <LinearLayout
+            android:id="@+id/bottomBar"
             android:layout_width="match_parent"
             android:layout_height="52dp"
             android:orientation="horizontal">
 
-            <TextView
+            <ImageButton
                 android:id="@+id/btnBack"
-                style="@style/BottomBtn"
+                style="@style/BottomIcon"
                 android:contentDescription="Back"
-                android:text="‹"
-                android:textSize="30sp" />
+                android:src="@drawable/ic_arrow_back" />
 
-            <TextView
+            <ImageButton
                 android:id="@+id/btnForward"
-                style="@style/BottomBtn"
+                style="@style/BottomIcon"
                 android:contentDescription="Forward"
-                android:text="›"
-                android:textSize="30sp" />
+                android:src="@drawable/ic_arrow_forward" />
 
-            <TextView
+            <ImageButton
                 android:id="@+id/btnHome"
-                style="@style/BottomBtn"
+                style="@style/BottomIcon"
                 android:contentDescription="Home"
-                android:text="🏠" />
+                android:src="@drawable/ic_home" />
 
-            <TextView
+            <FrameLayout
                 android:id="@+id/btnMedia"
-                style="@style/BottomBtn"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
                 android:contentDescription="Download media on this page"
-                android:text="⬇" />
+                android:focusable="true">
 
-            <TextView
-                android:id="@+id/btnTabs"
-                style="@style/BottomBtn"
-                android:contentDescription="Tabs"
-                android:text="▢1" />
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_download" />
 
-            <TextView
+                <TextView
+                    android:id="@+id/mediaBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="18dp"
+                    android:layout_gravity="center"
+                    android:layout_marginStart="22dp"
+                    android:layout_marginBottom="18dp"
+                    android:background="@drawable/bg_badge"
+                    android:gravity="center"
+                    android:minWidth="18dp"
+                    android:paddingStart="5dp"
+                    android:paddingEnd="5dp"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/btnSpeed"
+                style="@style/BottomIcon"
+                android:contentDescription="Video speed"
+                android:src="@drawable/ic_speed" />
+
+            <ImageButton
                 android:id="@+id/btnMenu"
-                style="@style/BottomBtn"
+                style="@style/BottomIcon"
                 android:contentDescription="Menu"
-                android:text="⋮"
-                android:textSize="26sp" />
+                android:src="@drawable/ic_more_vert" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Multi-tab grid view -->
+    <LinearLayout
+        android:id="@+id/tabSwitcher"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bar_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="6dp">
+
+            <TextView
+                android:id="@+id/tsTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Tabs"
+                android:textColor="?android:textColorPrimary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/tsDone"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Close tab view"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/tsList"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/tsCloseAll"
+                style="@style/TabChip"
+                android:text="Close all" />
+
+            <TextView
+                android:id="@+id/tsNew"
+                style="@style/TabChip"
+                android:text="＋  New tab" />
+
+            <TextView
+                android:id="@+id/tsPrivate"
+                style="@style/TabChip"
+                android:text="Private" />
         </LinearLayout>
     </LinearLayout>
 
@@ -115,5 +261,17 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#000000"
+        android:visibility="gone" />
+
+    <ImageButton
+        android:id="@+id/btnExitFs"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="12dp"
+        android:background="@drawable/bg_fab"
+        android:contentDescription="Exit full screen"
+        android:src="@drawable/ic_fullscreen_exit"
+        android:tint="#FFFFFF"
         android:visibility="gone" />
 </FrameLayout>

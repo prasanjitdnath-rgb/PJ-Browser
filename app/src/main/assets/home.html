@@ -25,7 +25,7 @@
   <img src="logo.png" alt="PJ Browser">
   <h1>PJ Browser</h1>
   <p class="tag">Fast. Private. Download-ready.</p>
-  <form action="https://duckduckgo.com/" method="get">
+  <form onsubmit="var q=this.q.value.trim();if(q){location.href='pj://search?q='+encodeURIComponent(q);}return false;">
     <input type="search" name="q" placeholder="Search the web or type a URL" autocomplete="off">
   </form>
   <div class="grid">
@@ -36,7 +36,7 @@
     <a href="https://pixabay.com"><span>📷</span>Pixabay</a>
     <a href="https://www.pexels.com"><span>🎬</span>Pexels</a>
     <a href="https://news.ycombinator.com"><span>📰</span>News</a>
-    <a href="https://duckduckgo.com"><span>🔎</span>Search</a>
+    <a href="https://www.bing.com"><span>🔎</span>Bing</a>
   </div>
   <footer>Tap ⬇ below to download video, audio &amp; images from any page</footer>
 </body>

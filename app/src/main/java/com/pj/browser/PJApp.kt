@@ -5,6 +5,7 @@ import android.app.Application
 class PJApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        Prefs.init(this)
         DownloadEngine.init(this)
     }
 }

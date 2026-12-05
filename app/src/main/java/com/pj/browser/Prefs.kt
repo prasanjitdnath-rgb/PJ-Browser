@@ -1,0 +1,81 @@
+package com.pj.browser
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import androidx.preference.PreferenceManager
+
+/** Central access to Browser Settings (SharedPreferences backing the Settings screen). */
+object Prefs {
+    private lateinit var sp: SharedPreferences
+
+    fun init(ctx: Context) {
+        sp = PreferenceManager.getDefaultSharedPreferences(ctx.applicationContext)
+    }
+
+    val raw: SharedPreferences get() = sp
+    fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
+    fun str(key: String, def: String) = sp.getString(key, def) ?: def
+    fun put(key: String, value: Boolean) = sp.edit().putBoolean(key, value).apply()
+
+    // search / home
+    val searchEngine: String get() = str("search_engine", "bing")
+    val home: String
+        get() {
+            val h = str("homepage", "").trim()
+            return when {
+                h.isEmpty() -> MainActivity.HOME
+                h.contains("://") -> h
+                else -> "https://$h"
+            }
+        }
+
+    fun searchUrl(query: String): String {
+        val tpl = when (searchEngine) {
+            "google" -> "https://www.google.com/search?q=%s"
+            "ddg" -> "https://duckduckgo.com/?q=%s"
+            "yahoo" -> "https://search.yahoo.com/search?p=%s"
+            "brave" -> "https://search.brave.com/search?q=%s"
+            "yandex" -> "https://yandex.com/search/?text=%s"
+            "ecosia" -> "https://www.ecosia.org/search?q=%s"
+            "startpage" -> "https://www.startpage.com/do/search?q=%s"
+            "custom" -> str("search_custom", "").trim().ifEmpty { "https://www.bing.com/search?q=%s" }
+            else -> "https://www.bing.com/search?q=%s"
+        }
+        val enc = Uri.encode(query)
+        return if (tpl.contains("%s")) tpl.replace("%s", enc) else tpl + enc
+    }
+
+    // privacy
+    val adBlock: Boolean get() = bool("adblock", true)
+    val blockThirdPartyCookies: Boolean get() = bool("block_3p_cookies", false)
+    val clearOnExit: Boolean get() = bool("clear_on_exit", false)
+    val javascript: Boolean get() = bool("javascript", true)
+
+    // display
+    val fullscreen: Boolean get() = bool("fullscreen", false)
+    val desktopDefault: Boolean get() = bool("desktop_default", false)
+    val darkWeb: Boolean get() = bool("dark_web", false)
+    val textSize: Int get() = str("text_size", "100").toIntOrNull() ?: 100
+
+    // media
+    val bgPlay: Boolean get() = bool("bg_play", false)
+    val holdEnabled: Boolean get() = bool("hold_speed_enabled", true)
+    val holdSpeed: Float get() = str("hold_speed", "3").toFloatOrNull() ?: 3f
+    val defaultSpeed: Float get() = str("default_speed", "1").toFloatOrNull() ?: 1f
+    val maxParallel: Int get() = (str("max_parallel", "3").toIntOrNull() ?: 3).coerceIn(1, 8)
+
+    // network
+    val dnsEnabled: Boolean get() = bool("dns_enabled", false)
+    val dnsServer: String
+        get() {
+            val v = str("dns_server", "8.8.8.8")
+            return if (v == "custom") str("dns_custom", "").trim() else v
+        }
+    val proxyEnabled: Boolean get() = bool("proxy_enabled", false)
+    val proxyType: String get() = str("proxy_type", "http")
+    val proxyHost: String get() = str("proxy_host", "").trim()
+    val proxyPort: Int get() = str("proxy_port", "").trim().toIntOrNull() ?: 0
+
+    fun fmt(f: Float): String = if (f % 1f == 0f) f.toInt().toString() else f.toString()
+}

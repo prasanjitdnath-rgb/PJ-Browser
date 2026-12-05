@@ -32,8 +32,6 @@ import java.util.concurrent.atomic.AtomicLong
  * persistence across app restarts. Encrypted/DRM streams are intentionally not supported.
  */
 object DownloadEngine {
-    private const val MAX_PARALLEL = 3
-
     private lateinit var app: Context
     private val lock = Any()
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
@@ -48,6 +46,8 @@ object DownloadEngine {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
+            .dns(DnsManager.okDns)
+            .proxySelector(UserProxy.selector)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -140,7 +140,7 @@ object DownloadEngine {
         synchronized(lock) {
             var running = _tasks.value.count { it.state == DlState.RUNNING }
             for (t in _tasks.value.filter { it.state == DlState.QUEUED }) {
-                if (running >= MAX_PARALLEL) break
+                if (running >= Prefs.maxParallel) break
                 running++
                 start(t.id)
                 started = true

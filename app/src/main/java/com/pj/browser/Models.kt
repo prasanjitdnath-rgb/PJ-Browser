@@ -1,6 +1,8 @@
 package com.pj.browser
 
+import android.graphics.Bitmap
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
 
 enum class MediaKind { VIDEO, AUDIO, IMAGE, OTHER }
 
@@ -17,6 +19,10 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     var title: String = "New tab"
     var url: String = ""
     var desktop: Boolean = false
+    var loading: Boolean = false
+    var thumb: Bitmap? = null
+    var scriptHandler: ScriptHandler? = null
+    var scriptSig: Int = 0
     val media = LinkedHashMap<String, SniffedMedia>()
 }
 

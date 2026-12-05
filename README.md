@@ -16,7 +16,16 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - Long-press images and links: download, open in new tab, open in private tab, copy.
 - Multiple tabs, private tabs (no history, no cache), bookmarks, history, desktop-site mode, share page.
 - Ad & tracker blocker (built-in host list, toggle in menu), fullscreen video, file upload support.
-- Custom PJ Browser home page, dark/light UI, default search: DuckDuckGo.
+- Custom PJ Browser home page, dark/light UI.
+- **Modern UI** – vector toolbar icons, refresh + tabs button on the top bar, card-grid multi-tab view with page previews.
+- **Browser Settings** – search engine (default **Bing**; Google, DuckDuckGo, Yahoo, Brave, Yandex, Ecosia, Startpage, custom URL),
+  homepage, ad/tracker blocking, third-party cookies, JavaScript, clear data (now / on exit), full screen, desktop site,
+  dark web pages, text size, background play, video speeds, simultaneous downloads, DNS, proxy, VPN shortcut, reset.
+- **Full screen view** – hides address bar, toolbar and system bars (floating exit button).
+- **Background play** – keeps web video/audio playing with the screen off or the app minimised (foreground service + notification).
+- **Video speed** – ⚡ button: 0.5x–4x; **touch and hold any playing video for 3x** (2x/3x/4x in settings); same gesture and speed menu in the built-in player.
+- **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
+- **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
 ## Build
 
@@ -52,6 +61,11 @@ git push -u origin main
 
 - Built on Android **WebView** (Chromium engine, updated via Play Store) – not a fork of Brave/Chromium source,
   so it builds in minutes instead of hours. Brave's own features (Shields, Rewards, Tor) are not included.
+- **PPTP VPN is not possible inside an app.** PPTP needs the GRE protocol (raw sockets) and Android removed PPTP
+  from system VPN in Android 12; PPTP is also cryptographically broken. Settings → *VPN* opens Android's own VPN screen
+  (PPTP works there on Android 11 and older); use the in-app Proxy or WireGuard/OpenVPN/IKEv2 apps otherwise.
+- Custom DNS covers the browser engine and downloader; the built-in preview player uses system DNS.
+- Background play and hold-to-speed work on pages using the standard HTML5 `<video>` element; some sites override them.
 - Private tabs have **no history/cache**, but Android WebView shares one cookie jar across tabs.
 - Blob/MSE players (e.g. many big streaming sites), DASH (`.mpd`), live streams and **DRM/encrypted streams
   are not downloadable**; HLS with separate audio tracks downloads video only.

@@ -1,0 +1,45 @@
+<resources>
+    <string-array name="search_names">
+        <item>Bing</item><item>Google</item><item>DuckDuckGo</item><item>Yahoo</item>
+        <item>Brave Search</item><item>Yandex</item><item>Ecosia</item><item>Startpage</item><item>Custom</item>
+    </string-array>
+    <string-array name="search_values">
+        <item>bing</item><item>google</item><item>ddg</item><item>yahoo</item>
+        <item>brave</item><item>yandex</item><item>ecosia</item><item>startpage</item><item>custom</item>
+    </string-array>
+    <string-array name="text_size_names">
+        <item>Small (85%)</item><item>Normal (100%)</item><item>Large (115%)</item><item>Larger (130%)</item><item>Huge (150%)</item>
+    </string-array>
+    <string-array name="text_size_values">
+        <item>85</item><item>100</item><item>115</item><item>130</item><item>150</item>
+    </string-array>
+    <string-array name="hold_speed_names"><item>2x</item><item>3x</item><item>4x</item></string-array>
+    <string-array name="hold_speed_values"><item>2</item><item>3</item><item>4</item></string-array>
+    <string-array name="default_speed_names">
+        <item>1x (normal)</item><item>1.25x</item><item>1.5x</item><item>2x</item><item>3x</item><item>4x</item>
+    </string-array>
+    <string-array name="default_speed_values">
+        <item>1</item><item>1.25</item><item>1.5</item><item>2</item><item>3</item><item>4</item>
+    </string-array>
+    <string-array name="parallel_names"><item>1</item><item>2</item><item>3</item><item>4</item><item>5</item></string-array>
+    <string-array name="dns_names">
+        <item>Google DNS (8.8.8.8)</item>
+        <item>Cloudflare (1.1.1.1)</item>
+        <item>Quad9 (9.9.9.9)</item>
+        <item>AdGuard (94.140.14.14)</item>
+        <item>Cloudflare DNS-over-HTTPS</item>
+        <item>Google DNS-over-HTTPS</item>
+        <item>Custom…</item>
+    </string-array>
+    <string-array name="dns_values">
+        <item>8.8.8.8</item>
+        <item>1.1.1.1</item>
+        <item>9.9.9.9</item>
+        <item>94.140.14.14</item>
+        <item>https://cloudflare-dns.com/dns-query</item>
+        <item>https://dns.google/resolve</item>
+        <item>custom</item>
+    </string-array>
+    <string-array name="proxy_type_names"><item>HTTP</item><item>SOCKS5</item></string-array>
+    <string-array name="proxy_type_values"><item>http</item><item>socks5</item></string-array>
+</resources>

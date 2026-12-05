@@ -31,7 +31,7 @@ object MediaSniffer {
 }
 
 object AdBlocker {
-    @Volatile var enabled: Boolean = true
+    val enabled: Boolean get() = Prefs.adBlock
 
     private val hosts = setOf(
         "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
@@ -51,6 +51,76 @@ object AdBlocker {
 }
 
 object Scripts {
+
+    fun setRate(r: Float): String =
+        "(function(r){window.__pjRate=r;document.querySelectorAll('video,audio').forEach(function(v){v.playbackRate=r;});})(${Prefs.fmt(r)})"
+
+    const val IS_PLAYING =
+        "(function(){var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){if(!m[i].paused&&!m[i].ended)return true;}return false;})()"
+
+    const val PAUSE_ALL = "(function(){document.querySelectorAll('video,audio').forEach(function(m){m.pause();});})()"
+
+    /** Injected into every page: hold-to-speed on videos, default speed, background-play visibility spoof. */
+    fun init(): String = INIT
+        .replace("%HOLD%", Prefs.fmt(Prefs.holdSpeed))
+        .replace("%HOLDON%", Prefs.holdEnabled.toString())
+        .replace("%BG%", Prefs.bgPlay.toString())
+        .replace("%RATE%", Prefs.fmt(Prefs.defaultSpeed))
+
+    private val INIT: String = """
+(function(){
+  if(window.__pjInit) return; window.__pjInit=true;
+  var HOLD=%HOLD%, HOLDON=%HOLDON%, BG=%BG%;
+  window.__pjRate=%RATE%;
+  var held=null, prev=1, timer=null, badge=null, sx=0, sy=0, justHeld=false;
+  if(BG){ try{
+    Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});
+    Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});
+    Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});
+    ['visibilitychange','webkitvisibilitychange','pagehide','freeze'].forEach(function(n){
+      document.addEventListener(n,function(e){e.stopImmediatePropagation();},true);
+      window.addEventListener(n,function(e){e.stopImmediatePropagation();},true);
+    });
+  }catch(e){} }
+  document.addEventListener('play',function(e){
+    var v=e.target;
+    if(v && v.playbackRate!==undefined && window.__pjRate!==1 && !held){ v.playbackRate=window.__pjRate; }
+  },true);
+  function vidAt(x,y){
+    var els=document.elementsFromPoint?document.elementsFromPoint(x,y):[];
+    for(var i=0;i<els.length;i++){ if(els[i].tagName==='VIDEO') return els[i]; }
+    return null;
+  }
+  function showBadge(t){
+    if(!badge){ badge=document.createElement('div');
+      badge.style.cssText='position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.72);color:#fff;font:600 15px sans-serif;padding:6px 14px;border-radius:18px;pointer-events:none'; }
+    badge.textContent=t;
+    (document.fullscreenElement||document.body||document.documentElement).appendChild(badge);
+  }
+  function hideBadge(){ if(badge&&badge.parentNode) badge.parentNode.removeChild(badge); }
+  function beginHold(v){ if(held||!v) return; held=v; prev=v.playbackRate; v.playbackRate=HOLD; showBadge(HOLD+'x \u25B6\u25B6'); }
+  function endHold(){ clearTimeout(timer); if(held){ held.playbackRate=prev; held=null; hideBadge(); justHeld=true; setTimeout(function(){justHeld=false;},350);} }
+  window.__pjHoldOn=function(){ if(!HOLDON) return; var vs=document.querySelectorAll('video'); for(var i=0;i<vs.length;i++){ if(!vs[i].paused){ beginHold(vs[i]); break; } } };
+  window.__pjHoldOff=endHold;
+  if(HOLDON){
+    document.addEventListener('touchstart',function(e){
+      if(e.touches.length!==1) return;
+      var t=e.touches[0]; sx=t.clientX; sy=t.clientY;
+      var v=vidAt(sx,sy); if(!v||v.paused) return;
+      clearTimeout(timer);
+      timer=setTimeout(function(){ beginHold(v); },450);
+    },{passive:true,capture:true});
+    document.addEventListener('touchmove',function(e){
+      if(held) return; var t=e.touches[0];
+      if(Math.abs(t.clientX-sx)>12||Math.abs(t.clientY-sy)>12) clearTimeout(timer);
+    },{passive:true,capture:true});
+    document.addEventListener('touchend',endHold,true);
+    document.addEventListener('touchcancel',endHold,true);
+    document.addEventListener('click',function(e){ if(justHeld){ e.stopPropagation(); e.preventDefault(); } },true);
+    document.addEventListener('contextmenu',function(e){ if(held||justHeld){ e.preventDefault(); } },true);
+  }
+})();
+"""
     /** Scans the DOM for media sources. Returns a JSON string. */
     val SCAN: String = """
 (function(){

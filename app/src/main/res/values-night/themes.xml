@@ -1,6 +1,7 @@
 <resources>
     <style name="Theme.PJBrowser" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/pj_blue</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
         <item name="android:statusBarColor">@color/bar_bg</item>
         <item name="android:navigationBarColor">@color/bar_bg</item>
         <item name="android:windowLightStatusBar">false</item>

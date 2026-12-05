@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory app:title="Search &amp; home">
+        <ListPreference
+            app:defaultValue="bing"
+            app:entries="@array/search_names"
+            app:entryValues="@array/search_values"
+            app:key="search_engine"
+            app:title="Default search engine"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:key="search_custom"
+            app:summary="Used when the engine is “Custom”. Put %s where the search words go, e.g. https://example.com/?q=%s"
+            app:title="Custom search URL" />
+        <EditTextPreference
+            app:key="homepage"
+            app:summary="Leave empty to use the PJ Browser start page"
+            app:title="Homepage" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Privacy &amp; security">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="adblock"
+            app:summary="Blocks common ad and tracking servers"
+            app:title="Block ads &amp; trackers" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="block_3p_cookies"
+            app:title="Block third-party cookies" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="javascript"
+            app:summary="Turning this off breaks most websites"
+            app:title="Enable JavaScript" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="clear_on_exit"
+            app:summary="Cookies, site data and history are removed when you close the app"
+            app:title="Clear browsing data on exit" />
+        <Preference
+            app:key="clear_data"
+            app:summary="Cookies, cache, site data and history"
+            app:title="Clear browsing data now" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Display">
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="fullscreen"
+            app:summary="Hide the address bar, toolbar and system bars"
+            app:title="Full screen view" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="desktop_default"
+            app:title="Request desktop site by default" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="dark_web"
+            app:summary="Darkens web pages when the phone is in dark mode"
+            app:title="Dark mode for web pages" />
+        <ListPreference
+            app:defaultValue="100"
+            app:entries="@array/text_size_names"
+            app:entryValues="@array/text_size_values"
+            app:key="text_size"
+            app:title="Text size"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Video, audio &amp; downloads">
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="bg_play"
+            app:summary="Keep video / audio playing when you leave the app or turn off the screen"
+            app:title="Background play" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="hold_speed_enabled"
+            app:summary="Touch and hold a playing video to speed it up; release to return to normal"
+            app:title="Hold-to-speed on video" />
+        <ListPreference
+            app:defaultValue="3"
+            app:dependency="hold_speed_enabled"
+            app:entries="@array/hold_speed_names"
+            app:entryValues="@array/hold_speed_values"
+            app:key="hold_speed"
+            app:title="Hold speed"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:defaultValue="1"
+            app:entries="@array/default_speed_names"
+            app:entryValues="@array/default_speed_values"
+            app:key="default_speed"
+            app:title="Default video speed"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:defaultValue="3"
+            app:entries="@array/parallel_names"
+            app:entryValues="@array/parallel_names"
+            app:key="max_parallel"
+            app:title="Simultaneous downloads"
+            app:useSimpleSummaryProvider="true" />
+        <Preference
+            app:key="download_location"
+            app:selectable="false"
+            app:summary="Movies, Music and Pictures → “PJ Browser” folders; other files in Downloads → “PJ Browser”"
+            app:title="Download location" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Network">
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="dns_enabled"
+            app:summary="Resolve websites through the DNS server below"
+            app:title="Custom DNS" />
+        <ListPreference
+            app:defaultValue="8.8.8.8"
+            app:dependency="dns_enabled"
+            app:entries="@array/dns_names"
+            app:entryValues="@array/dns_values"
+            app:key="dns_server"
+            app:title="DNS provider"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:dependency="dns_enabled"
+            app:key="dns_custom"
+            app:summary="For “Custom…”: a DNS server IP (e.g. 9.9.9.9) or a DNS-over-HTTPS JSON URL (https://…)"
+            app:title="Custom DNS server"
+            app:useSimpleSummaryProvider="false" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="proxy_enabled"
+            app:summary="Send browser and download traffic through a proxy server (overrides custom DNS)"
+            app:title="Proxy server" />
+        <ListPreference
+            app:defaultValue="http"
+            app:dependency="proxy_enabled"
+            app:entries="@array/proxy_type_names"
+            app:entryValues="@array/proxy_type_values"
+            app:key="proxy_type"
+            app:title="Proxy type"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:dependency="proxy_enabled"
+            app:key="proxy_host"
+            app:title="Proxy host"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:dependency="proxy_enabled"
+            app:key="proxy_port"
+            app:title="Proxy port"
+            app:useSimpleSummaryProvider="true" />
+        <Preference
+            app:key="vpn_settings"
+            app:summary="Open Android's VPN screen to add or enable a VPN (PPTP is only available on Android 11 and older)"
+            app:title="VPN" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="About">
+        <Preference
+            app:key="version"
+            app:selectable="false"
+            app:title="PJ Browser" />
+        <Preference
+            app:key="reset_settings"
+            app:summary="Restore every option to its default"
+            app:title="Reset all settings" />
+    </PreferenceCategory>
+</PreferenceScreen>
