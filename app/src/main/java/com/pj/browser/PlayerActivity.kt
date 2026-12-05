@@ -14,6 +14,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import android.widget.Toast
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -29,6 +31,22 @@ class PlayerActivity : AppCompatActivity() {
     private var held = false
     private var prevSpeed = 1f
     private val handler = Handler(Looper.getMainLooper())
+    private var resumeKey: String? = null
+    private var resumeTitle = ""
+    private val saveTick = object : Runnable {
+        override fun run() {
+            saveProgress()
+            handler.postDelayed(this, 5000)
+        }
+    }
+
+    private fun saveProgress() {
+        val p = player ?: return
+        val k = resumeKey ?: return
+        if (!Prefs.resume) return
+        val dur = p.duration
+        if (dur > 60_000) ResumeStore.set(k, p.currentPosition, dur, resumeTitle)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     @OptIn(UnstableApi::class)
@@ -62,7 +80,21 @@ class PlayerActivity : AppCompatActivity() {
         val p = ExoPlayer.Builder(this).setMediaSourceFactory(factory).build()
         player = p
         playerView.player = p
-        p.setMediaItem(MediaItem.fromUri(uri))
+        resumeKey = uri
+        resumeTitle = intent.getStringExtra("title") ?: Naming.fromUrl(uri)
+        val saved = if (Prefs.resume) ResumeStore.get(uri) else null
+        if (saved != null && saved > 5_000) {
+            p.setMediaItem(MediaItem.fromUri(uri), saved)
+            Toast.makeText(this, "Resuming from ${ResumeStore.fmt(saved)}", Toast.LENGTH_SHORT).show()
+        } else {
+            p.setMediaItem(MediaItem.fromUri(uri))
+        }
+        p.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) ResumeStore.clear(uri)
+            }
+        })
+        handler.postDelayed(saveTick, 5000)
         p.prepare()
         p.playWhenReady = true
         setSpeed(Prefs.defaultSpeed, chip)
@@ -110,10 +142,12 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        saveProgress()
         player?.pause()
     }
 
     override fun onDestroy() {
+        saveProgress()
         handler.removeCallbacksAndMessages(null)
         player?.release()
         player = null

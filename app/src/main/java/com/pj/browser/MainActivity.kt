@@ -6,13 +6,18 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -33,6 +38,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -40,7 +47,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -52,7 +58,15 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
+import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 
@@ -70,15 +84,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var container: FrameLayout
     private lateinit var mainUi: View
     private lateinit var topBar: View
-    private lateinit var bottomBar: View
     private lateinit var fullscreen: FrameLayout
     private lateinit var urlBar: EditText
     private lateinit var siteIcon: ImageView
     private lateinit var btnReload: ImageButton
     private lateinit var btnExitFs: ImageButton
     private lateinit var progress: ProgressBar
-    private lateinit var btnBack: View
-    private lateinit var btnForward: View
     private lateinit var mediaBadge: TextView
     private lateinit var tabCount: TextView
     private lateinit var tabSwitcher: View
@@ -91,11 +102,21 @@ class MainActivity : AppCompatActivity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val handler = Handler(Looper.getMainLooper())
+    private var internalNav = false
 
     private val fileChooser =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
             filePathCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res.resultCode, res.data))
             filePathCallback = null
+        }
+    private val libraryLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            val url = r.data?.getStringExtra(LibraryActivity.RESULT_URL) ?: return@registerForActivityResult
+            when (r.data?.getStringExtra(LibraryActivity.RESULT_HOW)) {
+                "tab" -> createTab(url)
+                "private" -> createTab(url, true)
+                else -> current?.webView?.loadUrl(url)
+            }
         }
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -108,15 +129,12 @@ class MainActivity : AppCompatActivity() {
         container = findViewById(R.id.webContainer)
         mainUi = findViewById(R.id.mainUi)
         topBar = findViewById(R.id.topBar)
-        bottomBar = findViewById(R.id.bottomBar)
         fullscreen = findViewById(R.id.fullscreenContainer)
         urlBar = findViewById(R.id.urlBar)
         siteIcon = findViewById(R.id.siteIcon)
         btnReload = findViewById(R.id.btnReload)
         btnExitFs = findViewById(R.id.btnExitFs)
         progress = findViewById(R.id.progressBar)
-        btnBack = findViewById(R.id.btnBack)
-        btnForward = findViewById(R.id.btnForward)
         mediaBadge = findViewById(R.id.mediaBadge)
         tabCount = findViewById(R.id.tabCount)
         tabSwitcher = findViewById(R.id.tabSwitcher)
@@ -130,11 +148,8 @@ class MainActivity : AppCompatActivity() {
 
         NetConfig.apply()
 
-        btnBack.setOnClickListener { current?.webView?.let { if (it.canGoBack()) it.goBack() } }
-        btnForward.setOnClickListener { current?.webView?.let { if (it.canGoForward()) it.goForward() } }
         findViewById<View>(R.id.btnHome).setOnClickListener { current?.webView?.loadUrl(Prefs.home) }
         findViewById<View>(R.id.btnMedia).setOnClickListener { openMediaSheet() }
-        findViewById<View>(R.id.btnSpeed).setOnClickListener { showSpeedDialog() }
         findViewById<View>(R.id.btnMenu).setOnClickListener { showMenu(it) }
         findViewById<View>(R.id.btnTabs).setOnClickListener { openTabSwitcher() }
         btnReload.setOnClickListener {
@@ -183,6 +198,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         BgPlay.pauseAll = { tabs.forEach { it.webView.evaluateJavascript(Scripts.PAUSE_ALL, null) } }
+        BgPlay.toggle = { current?.webView?.evaluateJavascript(Scripts.TOGGLE, null) }
+        BgPlay.query = { cb ->
+            val t = current
+            if (t == null) cb(false, "")
+            else t.webView.evaluateJavascript(Scripts.IS_PLAYING) { r -> cb(r == "true", t.title) }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -213,12 +234,12 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         if (Prefs.bgPlay) {
-            try {
-                ContextCompat.startForegroundService(this, Intent(this, BackgroundPlayService::class.java))
-            } catch (_: Exception) {
-            }
-            current?.webView?.evaluateJavascript(Scripts.IS_PLAYING) { r ->
-                if (r != "true") stopService(Intent(this, BackgroundPlayService::class.java))
+            // keep the page alive; the foreground service + notification keep audio/video playing
+            if (!internalNav) {
+                try {
+                    ContextCompat.startForegroundService(this, Intent(this, BackgroundPlayService::class.java))
+                } catch (_: Exception) {
+                }
             }
         } else {
             current?.webView?.onPause()
@@ -227,20 +248,36 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        internalNav = false
         stopService(Intent(this, BackgroundPlayService::class.java))
         NetConfig.apply()
         if (Prefs.bool("pending_clear", false)) {
             Prefs.put("pending_clear", false)
             tabs.forEach { it.webView.clearCache(true); it.webView.clearHistory() }
         }
-        tabs.forEach { applyTabSettings(it) }
+        tabs.forEach { t -> if (applyTabSettings(t) && t === current && t.url.startsWith("http")) t.webView.reload() }
         current?.webView?.onResume()
         applyFullscreen()
         updateUi()
     }
 
+    private fun startInternal(i: Intent) {
+        internalNav = true
+        startActivity(i)
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun primaryTextColor(): Int {
+        val tv = TypedValue()
+        theme.resolveAttribute(android.R.attr.textColorPrimary, tv, true)
+        return if (tv.resourceId != 0) ContextCompat.getColor(this, tv.resourceId) else tv.data
+    }
+
     override fun onDestroy() {
         BgPlay.pauseAll = null
+        BgPlay.toggle = null
+        BgPlay.query = null
         if (isFinishing && Prefs.clearOnExit) {
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
@@ -257,7 +294,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createTab(url: String, incognito: Boolean = false): Tab {
-        val wv = WebView(this)
+        val wv = PJWebView(this)
         val tab = Tab(wv, incognito)
         wv.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
@@ -293,6 +330,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
         wv.setOnLongClickListener { onLongPress(tab) }
+
+        // playback-position bridge (remember where videos / music stopped)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try {
+                WebViewCompat.addWebMessageListener(wv, "PJMedia", setOf("*")) { _, message, _, _, reply ->
+                    if (!Prefs.resume) return@addWebMessageListener
+                    val d = try { JSONObject(message.data ?: return@addWebMessageListener) } catch (_: Exception) { return@addWebMessageListener }
+                    val k = d.optString("key")
+                    when (d.optString("t")) {
+                        "get" -> ResumeStore.get(k)?.let {
+                            reply.postMessage(JSONObject().put("t", "pos").put("key", k).put("pos", it / 1000.0).toString())
+                        }
+                        "set" -> if (!tab.incognito) {
+                            ResumeStore.set(k, (d.optDouble("pos") * 1000).toLong(), (d.optDouble("dur") * 1000).toLong(), d.optString("title"))
+                        }
+                        "clear" -> ResumeStore.clear(k)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -367,6 +425,10 @@ class MainActivity : AppCompatActivity() {
                 progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
             }
 
+            override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+                if (!tab.incognito) Favicons.save(applicationContext, Uri.parse(view.url ?: tab.url).host, icon)
+            }
+
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (!title.isNullOrBlank()) tab.title = title
             }
@@ -396,7 +458,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** (Re)applies Browser Settings to one tab. */
-    private fun applyTabSettings(tab: Tab) {
+    private fun applyTabSettings(tab: Tab): Boolean {
         val s = tab.webView.settings
         s.javaScriptEnabled = Prefs.javascript
         s.textZoom = Prefs.textSize
@@ -405,16 +467,19 @@ class MainActivity : AppCompatActivity() {
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(tab.webView, !tab.incognito && !Prefs.blockThirdPartyCookies)
 
-        // page script: hold-to-speed, default speed, background-play spoof
+        // page script: hold-to-speed, default speed, background-play spoof, resume playback
+        var changed = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             val src = Scripts.init()
             val sig = src.hashCode()
             if (tab.scriptHandler == null || tab.scriptSig != sig) {
+                changed = tab.scriptHandler != null
                 tab.scriptHandler?.remove()
                 tab.scriptHandler = WebViewCompat.addDocumentStartJavaScript(tab.webView, src, setOf("*"))
                 tab.scriptSig = sig
             }
         }
+        return changed
     }
 
     private fun switchTo(tab: Tab) {
@@ -473,11 +538,9 @@ class MainActivity : AppCompatActivity() {
         if (!urlBar.hasFocus()) {
             urlBar.setText(if (tab.url == HOME || tab.url.isEmpty()) "" else tab.url)
         }
-        siteIcon.setImageResource(if (tab.url.startsWith("https")) R.drawable.ic_lock else R.drawable.ic_search)
+        siteIcon.setImageResource(if (tab.url.startsWith("https")) R.drawable.ic_lock else R.drawable.ic_tune)
         btnReload.setImageResource(if (tab.loading) R.drawable.ic_close else R.drawable.ic_refresh)
         btnReload.contentDescription = if (tab.loading) "Stop" else "Refresh"
-        btnBack.alpha = if (tab.webView.canGoBack()) 1f else 0.35f
-        btnForward.alpha = if (tab.webView.canGoForward()) 1f else 0.35f
         val count = synchronized(tab.media) { tab.media.size }
         mediaBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
         mediaBadge.text = if (count > 99) "99+" else count.toString()
@@ -510,7 +573,6 @@ class MainActivity : AppCompatActivity() {
     private fun applyFullscreen() {
         val on = Prefs.fullscreen
         topBar.visibility = if (on) View.GONE else View.VISIBLE
-        bottomBar.visibility = if (on) View.GONE else View.VISIBLE
         btnExitFs.visibility = if (on && customView == null) View.VISIBLE else View.GONE
         val c = WindowInsetsControllerCompat(window, window.decorView)
         if (on) {
@@ -537,76 +599,117 @@ class MainActivity : AppCompatActivity() {
             }.show()
     }
 
-    // ------------------------------------------------------------------ menu
+    // ------------------------------------------------------------------ menu (popup like Chrome)
 
     private fun showMenu(anchor: View) {
         val tab = current ?: return
-        val pm = PopupMenu(this, anchor)
-        val m = pm.menu
-        m.add(0, 1, 0, "New tab")
-        m.add(0, 2, 0, "New private tab (no history)")
-        m.add(0, 3, 0, "Close tab")
-        m.add(0, 4, 0, if (bookmarks.contains(tab.url)) "Remove bookmark" else "Add bookmark")
-        m.add(0, 5, 0, "Bookmarks")
-        m.add(0, 6, 0, "History")
-        m.add(0, 7, 0, "Downloads")
-        m.add(0, 8, 0, "Desktop site").apply { isCheckable = true; isChecked = tab.desktop }
-        m.add(0, 9, 0, "Full screen")
-        m.add(0, 10, 0, "Block ads & trackers").apply { isCheckable = true; isChecked = AdBlocker.enabled }
-        m.add(0, 11, 0, "Background play").apply { isCheckable = true; isChecked = Prefs.bgPlay }
-        m.add(0, 12, 0, "Share page")
-        m.add(0, 13, 0, "Browser Settings")
-        pm.setOnMenuItemClickListener {
-            when (it.itemId) {
-                1 -> createTab(Prefs.home)
-                2 -> createTab(Prefs.home, true)
-                3 -> closeTab(tab)
-                4 -> if (tab.url.startsWith("http")) {
-                    if (bookmarks.contains(tab.url)) bookmarks.remove(tab.url) else bookmarks.add(tab.title, tab.url)
-                }
-                5 -> showList("Bookmarks", bookmarks)
-                6 -> showList("History", history)
-                7 -> startActivity(Intent(this, DownloadsActivity::class.java))
-                8 -> {
-                    tab.desktop = !tab.desktop
-                    tab.webView.settings.userAgentString = if (tab.desktop) DESKTOP_UA else null
-                    tab.webView.reload()
-                }
-                9 -> setFullscreenPref(true)
-                10 -> {
-                    Prefs.put("adblock", !Prefs.adBlock)
-                    tab.webView.reload()
-                }
-                11 -> {
-                    Prefs.put("bg_play", !Prefs.bgPlay)
-                    applyTabSettings(tab)
-                    tab.webView.reload()
-                }
-                12 -> startActivity(
-                    Intent.createChooser(
-                        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), "Share page"
-                    )
-                )
-                13 -> startActivity(Intent(this, SettingsActivity::class.java))
-            }
-            true
+        val view = layoutInflater.inflate(R.layout.popup_menu, null)
+        val top = view.findViewById<LinearLayout>(R.id.menuTop)
+        val list = view.findViewById<LinearLayout>(R.id.menuList)
+        val dm = resources.displayMetrics
+        val popup = PopupWindow(view, dp(292), (dm.heightPixels * 0.80f).toInt(), true)
+        popup.elevation = dp(12).toFloat()
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        fun circle(icon: Int, desc: String, enabled: Boolean = true, tint: Int? = null, action: () -> Unit) {
+            top.addView(ImageButton(this).apply {
+                setImageResource(icon)
+                setBackgroundResource(R.drawable.bg_menu_circle)
+                contentDescription = desc
+                alpha = if (enabled) 1f else 0.4f
+                if (tint != null) imageTintList = ColorStateList.valueOf(tint)
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(3); marginEnd = dp(3) }
+                setOnClickListener { if (enabled) { popup.dismiss(); action() } }
+            })
         }
-        pm.show()
+
+        fun row(icon: Int, title: String, checked: Boolean? = null, action: () -> Unit) {
+            val v = layoutInflater.inflate(R.layout.item_menu_row, list, false)
+            v.findViewById<ImageView>(R.id.menuIcon).setImageResource(icon)
+            v.findViewById<TextView>(R.id.menuTitle).text = title
+            if (checked == true) v.findViewById<View>(R.id.menuCheck).visibility = View.VISIBLE
+            v.setOnClickListener { popup.dismiss(); action() }
+            list.addView(v)
+        }
+
+        fun divider() {
+            list.addView(View(this).apply {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.divider))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                    setMargins(dp(18), dp(6), dp(18), dp(6))
+                }
+            })
+        }
+
+        val bookmarked = bookmarks.contains(tab.url)
+        circle(R.drawable.ic_arrow_back, "Back", tab.webView.canGoBack()) { tab.webView.goBack() }
+        circle(R.drawable.ic_arrow_forward, "Forward", tab.webView.canGoForward()) { tab.webView.goForward() }
+        circle(
+            if (bookmarked) R.drawable.ic_star else R.drawable.ic_star_border, "Bookmark",
+            tab.url.startsWith("http"), if (bookmarked) ContextCompat.getColor(this, R.color.pj_blue) else null
+        ) {
+            if (bookmarked) bookmarks.remove(tab.url) else bookmarks.add(tab.title, tab.url)
+            Toast.makeText(this, if (bookmarked) "Bookmark removed" else "Bookmark added", Toast.LENGTH_SHORT).show()
+        }
+        circle(R.drawable.ic_download, "Download media") { openMediaSheet() }
+        circle(R.drawable.ic_refresh, "Refresh") { tab.webView.reload() }
+
+        row(R.drawable.ic_add_box, "New tab") { createTab(Prefs.home) }
+        row(R.drawable.ic_incognito, "New private tab") { createTab(Prefs.home, true) }
+        divider()
+        row(R.drawable.ic_history, "History") {
+            internalNav = true
+            libraryLauncher.launch(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.MODE, LibraryActivity.HISTORY))
+        }
+        row(R.drawable.ic_delete, "Delete browsing data") { confirmClearData() }
+        divider()
+        row(R.drawable.ic_download, "Downloads") { startInternal(Intent(this, DownloadsActivity::class.java)) }
+        row(R.drawable.ic_star, "Bookmarks") {
+            internalNav = true
+            libraryLauncher.launch(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.MODE, LibraryActivity.BOOKMARKS))
+        }
+        divider()
+        row(R.drawable.ic_share, "Share\u2026") {
+            startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), "Share page"
+                )
+            )
+        }
+        row(R.drawable.ic_speed, "Video speed") { showSpeedDialog() }
+        row(R.drawable.ic_desktop, "Desktop site", tab.desktop) {
+            tab.desktop = !tab.desktop
+            tab.webView.settings.userAgentString = if (tab.desktop) DESKTOP_UA else null
+            tab.webView.reload()
+        }
+        row(R.drawable.ic_fullscreen, "Full screen") { setFullscreenPref(true) }
+        row(R.drawable.ic_shield, "Block ads & trackers", AdBlocker.enabled) {
+            Prefs.put("adblock", !Prefs.adBlock)
+            tab.webView.reload()
+        }
+        row(R.drawable.ic_headset, "Background play", Prefs.bgPlay) {
+            Prefs.put("bg_play", !Prefs.bgPlay)
+            applyTabSettings(tab)
+            tab.webView.reload()
+        }
+        divider()
+        row(R.drawable.ic_settings, "Browser Settings") { startInternal(Intent(this, SettingsActivity::class.java)) }
+
+        popup.showAsDropDown(anchor, 0, 0, Gravity.END)
     }
 
-    private fun showList(title: String, store: UrlStore) {
-        val items = store.list()
-        if (items.isEmpty()) {
-            Toast.makeText(this, "Nothing here yet", Toast.LENGTH_SHORT).show()
-            return
-        }
-        AlertDialog.Builder(this).setTitle(title)
-            .setItems(items.map { it.title.ifBlank { it.url } }.toTypedArray()) { _, i ->
-                current?.webView?.loadUrl(items[i].url)
+    private fun confirmClearData() {
+        AlertDialog.Builder(this).setTitle("Delete browsing data?")
+            .setMessage("Cookies, cache, site data and history will be removed.")
+            .setPositiveButton("Delete") { _, _ ->
+                WebStorage.getInstance().deleteAllData()
+                CookieManager.getInstance().removeAllCookies(null)
+                tabs.forEach { it.webView.clearCache(true); it.webView.clearHistory() }
+                history.clear()
+                Favicons.clear(this)
+                updateUi()
             }
-            .setNegativeButton("Close", null)
-            .setNeutralButton("Clear all") { _, _ -> store.clear() }
-            .show()
+            .setNegativeButton("Cancel", null).show()
     }
 
     // ------------------------------------------------------------------ long-press (images / links)
@@ -687,37 +790,120 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showMediaSheet(tab: Tab, items: List<SniffedMedia>) {
+    private fun showMediaSheet(tab: Tab, initial: List<SniffedMedia>) {
         val dialog = BottomSheetDialog(this)
         val view = layoutInflater.inflate(R.layout.sheet_media, null)
-        val title = view.findViewById<TextView>(R.id.sheetTitle)
+        val sub = view.findViewById<TextView>(R.id.sheetSub)
         val list = view.findViewById<RecyclerView>(R.id.mediaList)
         val empty = view.findViewById<TextView>(R.id.emptyText)
-        val all = view.findViewById<TextView>(R.id.btnDownloadAll)
+        val btnAll = view.findViewById<TextView>(R.id.btnDownloadAll)
+        val chips = linkedMapOf<MediaKind?, TextView>(
+            null to view.findViewById<TextView>(R.id.chipAll),
+            MediaKind.VIDEO to view.findViewById<TextView>(R.id.chipVideo),
+            MediaKind.AUDIO to view.findViewById<TextView>(R.id.chipAudio),
+            MediaKind.IMAGE to view.findViewById<TextView>(R.id.chipImage)
+        )
+        val labels = mapOf<MediaKind?, String>(null to "All", MediaKind.VIDEO to "Video", MediaKind.AUDIO to "Audio", MediaKind.IMAGE to "Images")
 
-        title.text = "Media on this page (${items.size})"
-        empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        all.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-        if (items.size > 4) list.layoutParams.height = (360 * resources.displayMetrics.density).toInt()
-        list.layoutManager = LinearLayoutManager(this)
-        list.adapter = MediaAdapter(
-            items,
+        val all = ArrayList(initial)
+        var shown: List<SniffedMedia> = all
+        var filter: MediaKind? = null
+        val ua = tab.webView.settings.userAgentString
+        val host = Uri.parse(tab.url).host?.lowercase() ?: ""
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val sem = Semaphore(4)
+        lateinit var adapter: MediaAdapter
+
+        fun refreshHeader() {
+            val known = shown.mapNotNull { MediaInfo.cached(it.url)?.size?.takeIf { s -> s > 0 } }
+            val total = known.sum()
+            sub.text = if (shown.isEmpty()) "" else
+                "${shown.size} item(s)" + if (total > 0) "  \u2022  ${Naming.fmtBytes(total)}" + (if (known.size < shown.size) "+" else "") else ""
+            btnAll.text = "Download all (${shown.size})"
+            btnAll.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
+        }
+
+        fun applyFilter() {
+            shown = all.filter { filter == null || it.kind == filter }
+            adapter.submit(shown)
+            val selectedColor = Color.WHITE
+            chips.forEach { (k, tv) ->
+                val count = if (k == null) all.size else all.count { it.kind == k }
+                tv.text = "${labels[k]} $count"
+                tv.visibility = if (k != null && count == 0) View.GONE else View.VISIBLE
+                val sel = k == filter
+                tv.setBackgroundResource(if (sel) R.drawable.bg_chip_sel else R.drawable.bg_tabchip)
+                tv.setTextColor(if (sel) selectedColor else primaryTextColor())
+            }
+            empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+            if (all.isEmpty() && SiteExtractors.isYouTube(host)) {
+                empty.text = "YouTube videos can't be downloaded in PJ Browser (YouTube's terms don't allow it).\nUse YouTube Premium's offline feature instead."
+            }
+            list.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
+            refreshHeader()
+        }
+
+        fun loadSizes(items: List<SniffedMedia>) {
+            items.forEach { m ->
+                if (MediaInfo.cached(m.url) == null) {
+                    scope.launch {
+                        sem.withPermit { MediaInfo.load(m, tab.url, ua, CookieManager.getInstance().getCookie(m.url)) }
+                        adapter.notifyInfo(m.url)
+                        refreshHeader()
+                    }
+                }
+            }
+        }
+
+        adapter = MediaAdapter(
+            shown,
             onPlay = { m ->
-                startActivity(
+                startInternal(
                     Intent(this, PlayerActivity::class.java)
-                        .putExtra("uri", m.url).putExtra("kind", m.kind.name)
-                        .putExtra("referer", tab.url)
-                        .putExtra("ua", tab.webView.settings.userAgentString)
+                        .putExtra("uri", m.url).putExtra("kind", m.kind.name).putExtra("title", m.name)
+                        .putExtra("referer", tab.url).putExtra("ua", ua)
                         .putExtra("cookie", CookieManager.getInstance().getCookie(m.url))
                 )
             },
             onDownload = { m -> download(m, tab); announceDownloads(1) }
         )
-        all.setOnClickListener {
-            items.forEach { download(it, tab) }
-            announceDownloads(items.size)
+        list.layoutManager = LinearLayoutManager(this)
+        list.adapter = adapter
+        list.layoutParams.height = if (all.size > 4) dp(380) else ViewGroup.LayoutParams.WRAP_CONTENT
+        chips.forEach { (k, tv) -> tv.setOnClickListener { filter = k; applyFilter() } }
+        btnAll.setOnClickListener {
+            shown.forEach { download(it, tab) }
+            announceDownloads(shown.size)
             dialog.dismiss()
         }
+        dialog.setOnDismissListener { scope.cancel() }
+
+        applyFilter()
+        loadSizes(all)
+
+        // Dailymotion / Vimeo / Facebook / Instagram helpers (public videos only)
+        fun runExtractor(html: String?) {
+            scope.launch {
+                val extra = SiteExtractors.extract(tab.url, tab.title, html)
+                val fresh = extra.filter { e -> all.none { it.url == e.url } }
+                if (fresh.isNotEmpty()) {
+                    all.addAll(0, fresh)
+                    all.sortBy { it.kind.ordinal }
+                    list.layoutParams.height = if (all.size > 4) dp(380) else ViewGroup.LayoutParams.WRAP_CONTENT
+                    applyFilter()
+                    loadSizes(fresh)
+                }
+            }
+        }
+        if (SiteExtractors.needsHtml(host)) {
+            tab.webView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+                val html = try { JSONTokener(raw ?: "null").nextValue() as? String } catch (_: Exception) { null }
+                runExtractor(html)
+            }
+        } else {
+            runExtractor(null)
+        }
+
         dialog.setContentView(view)
         dialog.show()
     }
@@ -733,7 +919,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun announceDownloads(count: Int) {
         Snackbar.make(container, if (count == 1) "Download started" else "$count downloads started", Snackbar.LENGTH_LONG)
-            .setAction("View") { startActivity(Intent(this, DownloadsActivity::class.java)) }
+            .setAction("View") { startInternal(Intent(this, DownloadsActivity::class.java)) }
             .show()
     }
 

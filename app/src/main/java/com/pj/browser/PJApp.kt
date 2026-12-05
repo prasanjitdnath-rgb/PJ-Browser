@@ -6,6 +6,7 @@ class PJApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        ResumeStore.init(this)
         DownloadEngine.init(this)
     }
 }

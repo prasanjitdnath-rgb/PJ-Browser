@@ -4,4 +4,7 @@
     <color name="bar_bg">#F2F4F7</color>
     <color name="urlbar_bg">#E1E5EA</color>
     <color name="ic_launcher_background">#F0F0F0</color>
+    <color name="menu_bg">#FFFFFF</color>
+    <color name="menu_circle">#E9ECF0</color>
+    <color name="divider">#1F000000</color>
 </resources>

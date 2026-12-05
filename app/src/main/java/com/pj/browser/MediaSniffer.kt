@@ -18,7 +18,7 @@ object MediaSniffer {
     }
 
     fun nameFor(url: String, kind: MediaKind, pageTitle: String): String {
-        val isStream = url.substringBefore('?').lowercase().endsWith(".m3u8")
+        val isStream = url.substringBefore('#').substringBefore('?').lowercase().endsWith(".m3u8")
         if (isStream) {
             val base = Naming.sanitize(pageTitle.ifBlank { "video" })
             return "$base.ts"
@@ -58,6 +58,9 @@ object Scripts {
     const val IS_PLAYING =
         "(function(){var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){if(!m[i].paused&&!m[i].ended)return true;}return false;})()"
 
+    const val TOGGLE =
+        "(function(){var m=document.querySelectorAll('video,audio');var p=false;for(var i=0;i<m.length;i++){if(!m[i].paused&&!m[i].ended){p=true;m[i].pause();}}if(!p){var t=window.__pjLast||m[0];if(t&&t.play){t.play();}}})()"
+
     const val PAUSE_ALL = "(function(){document.querySelectorAll('video,audio').forEach(function(m){m.pause();});})()"
 
     /** Injected into every page: hold-to-speed on videos, default speed, background-play visibility spoof. */
@@ -66,14 +69,16 @@ object Scripts {
         .replace("%HOLDON%", Prefs.holdEnabled.toString())
         .replace("%BG%", Prefs.bgPlay.toString())
         .replace("%RATE%", Prefs.fmt(Prefs.defaultSpeed))
+        .replace("%RESUME%", Prefs.resume.toString())
 
     private val INIT: String = """
 (function(){
   if(window.__pjInit) return; window.__pjInit=true;
-  var HOLD=%HOLD%, HOLDON=%HOLDON%, BG=%BG%;
+  var HOLD=%HOLD%, HOLDON=%HOLDON%, BG=%BG%, RESUME=%RESUME%;
   window.__pjRate=%RATE%;
   var held=null, prev=1, timer=null, badge=null, sx=0, sy=0, justHeld=false;
   if(BG){ try{
+    document.hasFocus=function(){return true;};
     Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});
     Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});
     Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});
@@ -83,7 +88,7 @@ object Scripts {
     });
   }catch(e){} }
   document.addEventListener('play',function(e){
-    var v=e.target;
+    var v=e.target; window.__pjLast=v;
     if(v && v.playbackRate!==undefined && window.__pjRate!==1 && !held){ v.playbackRate=window.__pjRate; }
   },true);
   function vidAt(x,y){
@@ -119,6 +124,39 @@ object Scripts {
     document.addEventListener('click',function(e){ if(justHeld){ e.stopPropagation(); e.preventDefault(); } },true);
     document.addEventListener('contextmenu',function(e){ if(held||justHeld){ e.preventDefault(); } },true);
   }
+
+  function fmtT(s){s=Math.floor(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),c=s%60;return (h?h+':'+('0'+m).slice(-2):m)+':'+('0'+c).slice(-2);}
+  if(RESUME && window.PJMedia){
+    var pend={}, lastSave=0;
+    var pkey=function(){ return location.origin+location.pathname+location.search; };
+    var isMedia=function(v){ return v && (v.tagName==='VIDEO'||v.tagName==='AUDIO'); };
+    PJMedia.onmessage=function(ev){
+      try{
+        var d=JSON.parse(ev.data);
+        if(d.t==='pos'){
+          (pend[d.key]||[]).forEach(function(v){
+            if(!v.__pjResumed && d.pos>5 && v.duration>0 && d.pos<v.duration-10){
+              v.__pjResumed=true; v.currentTime=d.pos; showBadge('Resumed at '+fmtT(d.pos)); setTimeout(hideBadge,2200);
+            }
+          });
+          pend[d.key]=[];
+        }
+      }catch(x){}
+    };
+    document.addEventListener('loadedmetadata',function(e){
+      var v=e.target; if(!isMedia(v)||!(v.duration>60)||!isFinite(v.duration)) return;
+      var k=pkey(); (pend[k]=pend[k]||[]).push(v);
+      PJMedia.postMessage(JSON.stringify({t:'get',key:k}));
+    },true);
+    document.addEventListener('timeupdate',function(e){
+      var v=e.target; if(!isMedia(v)||!(v.duration>60)||!isFinite(v.duration)) return;
+      var n=Date.now(); if(n-lastSave<4000) return; lastSave=n;
+      PJMedia.postMessage(JSON.stringify({t:'set',key:pkey(),pos:v.currentTime,dur:v.duration,title:document.title}));
+    },true);
+    document.addEventListener('ended',function(e){
+      if(isMedia(e.target)) PJMedia.postMessage(JSON.stringify({t:'clear',key:pkey()}));
+    },true);
+  }
 })();
 """
     /** Scans the DOM for media sources. Returns a JSON string. */
@@ -147,6 +185,16 @@ object Scripts {
   document.querySelectorAll('a[href]').forEach(function(a){
     if(/\.(mp4|webm|mkv|mov|m4v|mp3|m4a|aac|ogg|opus|wav|flac|m3u8|jpe?g|png|gif|webp)(\?|#|${'$'})/i.test(a.href)) add(a.href,'AUTO');
   });
+  document.querySelectorAll('script[type="application/ld+json"]').forEach(function(sc){
+    try{ var d=JSON.parse(sc.textContent); (Array.isArray(d)?d:[d]).forEach(function(o){
+      if(o && o['@type']==='VideoObject' && o.contentUrl) add(o.contentUrl,'VIDEO'); }); }catch(e){}
+  });
+  document.querySelectorAll('meta[name="twitter:player:stream"]').forEach(function(m){ add(m.content,'VIDEO'); });
+  try{
+    var html=document.documentElement.innerHTML.replace(/\\\//g,'/');
+    var re=/https?:\/\/[^"'\\\s<>]+\.(?:m3u8|mp4|webm|mp3|m4a)(?:\?[^"'\\\s<>]*)?/gi, mm, n=0;
+    while((mm=re.exec(html))!==null && n<40){ add(mm[0],'AUTO'); n++; }
+  }catch(e){}
   return JSON.stringify(out);
 })()
 """

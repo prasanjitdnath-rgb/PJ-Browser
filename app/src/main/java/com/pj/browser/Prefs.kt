@@ -60,6 +60,7 @@ object Prefs {
 
     // media
     val bgPlay: Boolean get() = bool("bg_play", false)
+    val resume: Boolean get() = bool("resume_playback", true)
     val holdEnabled: Boolean get() = bool("hold_speed_enabled", true)
     val holdSpeed: Float get() = str("hold_speed", "3").toFloatOrNull() ?: 3f
     val defaultSpeed: Float get() = str("default_speed", "1").toFloatOrNull() ?: 1f

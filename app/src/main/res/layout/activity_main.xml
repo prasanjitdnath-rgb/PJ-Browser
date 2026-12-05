@@ -10,21 +10,30 @@
         android:background="@color/bar_bg"
         android:orientation="vertical">
 
-        <!-- Top bar: address pill (with refresh) + tabs button -->
+        <!-- Top tool bar: home | address pill | media download | tabs | menu -->
         <LinearLayout
             android:id="@+id/topBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="10dp"
+            android:paddingStart="4dp"
             android:paddingTop="6dp"
-            android:paddingEnd="6dp"
+            android:paddingEnd="2dp"
             android:paddingBottom="6dp">
+
+            <ImageButton
+                android:id="@+id/btnHome"
+                android:layout_width="42dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Home"
+                android:src="@drawable/ic_home" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="44dp"
+                android:layout_marginStart="2dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_urlbar"
                 android:gravity="center_vertical"
@@ -36,7 +45,7 @@
                     android:layout_height="20dp"
                     android:layout_marginStart="14dp"
                     android:contentDescription="Site"
-                    android:src="@drawable/ic_search" />
+                    android:src="@drawable/ic_tune" />
 
                 <EditText
                     android:id="@+id/urlBar"
@@ -58,7 +67,7 @@
 
                 <ImageButton
                     android:id="@+id/btnReload"
-                    android:layout_width="44dp"
+                    android:layout_width="40dp"
                     android:layout_height="44dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="Refresh"
@@ -66,10 +75,43 @@
             </LinearLayout>
 
             <FrameLayout
+                android:id="@+id/btnMedia"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="Download media on this page"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_download" />
+
+                <TextView
+                    android:id="@+id/mediaBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="16dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginEnd="2dp"
+                    android:background="@drawable/bg_badge"
+                    android:gravity="center"
+                    android:minWidth="16dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:textColor="#FFFFFF"
+                    android:textSize="9sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <FrameLayout
                 android:id="@+id/btnTabs"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:contentDescription="Tabs"
@@ -92,6 +134,14 @@
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/btnMenu"
+                android:layout_width="40dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Menu"
+                android:src="@drawable/ic_more_vert" />
         </LinearLayout>
 
         <ProgressBar
@@ -108,79 +158,6 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1" />
-
-        <!-- Bottom bar -->
-        <LinearLayout
-            android:id="@+id/bottomBar"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:orientation="horizontal">
-
-            <ImageButton
-                android:id="@+id/btnBack"
-                style="@style/BottomIcon"
-                android:contentDescription="Back"
-                android:src="@drawable/ic_arrow_back" />
-
-            <ImageButton
-                android:id="@+id/btnForward"
-                style="@style/BottomIcon"
-                android:contentDescription="Forward"
-                android:src="@drawable/ic_arrow_forward" />
-
-            <ImageButton
-                android:id="@+id/btnHome"
-                style="@style/BottomIcon"
-                android:contentDescription="Home"
-                android:src="@drawable/ic_home" />
-
-            <FrameLayout
-                android:id="@+id/btnMedia"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="Download media on this page"
-                android:focusable="true">
-
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:layout_gravity="center"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_download" />
-
-                <TextView
-                    android:id="@+id/mediaBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="18dp"
-                    android:layout_gravity="center"
-                    android:layout_marginStart="22dp"
-                    android:layout_marginBottom="18dp"
-                    android:background="@drawable/bg_badge"
-                    android:gravity="center"
-                    android:minWidth="18dp"
-                    android:paddingStart="5dp"
-                    android:paddingEnd="5dp"
-                    android:textColor="#FFFFFF"
-                    android:textSize="10sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </FrameLayout>
-
-            <ImageButton
-                android:id="@+id/btnSpeed"
-                style="@style/BottomIcon"
-                android:contentDescription="Video speed"
-                android:src="@drawable/ic_speed" />
-
-            <ImageButton
-                android:id="@+id/btnMenu"
-                style="@style/BottomIcon"
-                android:contentDescription="Menu"
-                android:src="@drawable/ic_more_vert" />
-        </LinearLayout>
     </LinearLayout>
 
     <!-- Multi-tab grid view -->

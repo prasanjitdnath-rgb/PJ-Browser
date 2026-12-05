@@ -1,4 +1,7 @@
 <resources>
     <color name="bar_bg">#1B1E23</color>
     <color name="urlbar_bg">#2B2F36</color>
+    <color name="menu_bg">#3B3637</color>
+    <color name="menu_circle">#1B1718</color>
+    <color name="divider">#33FFFFFF</color>
 </resources>

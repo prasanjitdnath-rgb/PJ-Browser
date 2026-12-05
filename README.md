@@ -27,6 +27,22 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.2.0
+
+- **Top tool bar only** (no bottom bar): Home · address pill (site icon, refresh/stop) · media download (with count badge) · tabs · menu.
+- **Chrome-style menu**: back / forward / bookmark / download / refresh icon row, then New tab, New private tab, History,
+  Delete browsing data, Downloads, Bookmarks, Share, **Video speed**, Desktop site, Full screen, Block ads, Background play, Browser Settings.
+- **Media download sheet**: file size for every item (HEAD / range lookup; HLS shows duration and estimated size), format pills,
+  All / Video / Audio / Images filters, "Download all" with total size.
+- **Site helpers** (public videos only): Dailymotion (best + 1080/720/480/380/240p), Vimeo, Facebook and Instagram page sources,
+  plus generic detection (MP4/WebM/MP3/HLS in the page, `og:video`, JSON-LD `VideoObject`, network requests).
+  YouTube is intentionally **not** supported (its terms forbid downloading). DRM / private / login-only videos are never bypassed.
+- **Background play fixed**: WebView stays visible to the engine while the screen is locked or the app is minimised, a foreground
+  service with wake/Wi-Fi locks keeps it alive, and a media notification (also on the lock screen) has **Play/Pause** and **Stop**.
+- **History and Bookmarks pages**: favicon tiles, date groups, search, per-item actions (edit, copy, delete, open in new / private tab).
+- **Resume playback**: web videos/music longer than 1 minute (and the built-in player) remember the last position and resume
+  from it (Settings → Remember playback position / Clear saved positions).
+
 ## Build
 
 **Android Studio:** open this folder → let Gradle sync → Run ▶ (JDK 17, Android SDK 34).

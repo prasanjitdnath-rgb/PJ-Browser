@@ -77,6 +77,15 @@
             app:title="Background play" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
+            app:key="resume_playback"
+            app:summary="Continue videos and music from where you stopped"
+            app:title="Remember playback position" />
+        <Preference
+            app:key="clear_positions"
+            app:summary="Forget saved video and music positions"
+            app:title="Clear saved positions" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
             app:key="hold_speed_enabled"
             app:summary="Touch and hold a playing video to speed it up; release to return to normal"
             app:title="Hold-to-speed on video" />

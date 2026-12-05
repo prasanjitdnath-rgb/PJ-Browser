@@ -67,6 +67,12 @@ class SettingsActivity : AppCompatActivity() {
                 true
             }
 
+            findPreference<Preference>("clear_positions")?.setOnPreferenceClickListener {
+                ResumeStore.clearAll()
+                Toast.makeText(requireContext(), "Saved positions cleared", Toast.LENGTH_SHORT).show()
+                true
+            }
+
             findPreference<Preference>("reset_settings")?.setOnPreferenceClickListener {
                 AlertDialog.Builder(requireContext())
                     .setTitle("Reset all settings?")

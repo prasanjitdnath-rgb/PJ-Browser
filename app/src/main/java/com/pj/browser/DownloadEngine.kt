@@ -69,7 +69,7 @@ object DownloadEngine {
                 it.url == url && (it.state == DlState.QUEUED || it.state == DlState.RUNNING || it.state == DlState.PAUSED)
             }?.let { return it.id }
         }
-        val hls = url.substringBefore('?').lowercase().endsWith(".m3u8")
+        val hls = url.substringBefore('#').substringBefore('?').lowercase().endsWith(".m3u8")
         var fileName = Naming.sanitize(name ?: Naming.fromUrl(url))
         if (hls && !fileName.lowercase().endsWith(".ts") && !fileName.lowercase().endsWith(".mp4")) {
             fileName = fileName.substringBeforeLast('.', fileName) + ".ts"
@@ -238,16 +238,8 @@ object DownloadEngine {
         var text = fetchText(t, playlistUrl)
 
         if (text.contains("#EXT-X-STREAM-INF")) {
-            val lines = text.lines()
-            var best: String? = null
-            var bestBw = -1L
-            for (i in lines.indices) {
-                if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue
-                val bw = Regex("BANDWIDTH=(\\d+)").find(lines[i])?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                val uri = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()
-                if (uri != null && bw > bestBw) { bestBw = bw; best = uri }
-            }
-            playlistUrl = resolve(playlistUrl, best ?: throw IOException("No stream variants found"))
+            val v = Hls.pick(text, Hls.heightHint(t.url)) ?: throw IOException("No stream variants found")
+            playlistUrl = resolve(playlistUrl, v.uri)
             text = fetchText(t, playlistUrl)
         }
 
