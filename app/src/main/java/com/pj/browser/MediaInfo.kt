@@ -17,7 +17,8 @@ object MediaInfo {
         val approx: Boolean = false,
         val durationSec: Int = -1,
         val live: Boolean = false,
-        val mime: String? = null
+        val mime: String? = null,
+        val ok: Boolean = true
     )
 
     private val cache = ConcurrentHashMap<String, Info>()
@@ -42,7 +43,7 @@ object MediaInfo {
                     if (m.url.substringBefore('#').substringBefore('?').lowercase().endsWith(".m3u8")) hls(m.url, referer, ua, cookie)
                     else http(m.url, referer, ua, cookie)
                 } catch (_: Exception) {
-                    Info(-1)
+                    Info(-1, ok = false)
                 }
                 cache[m.url] = info
                 info
@@ -71,7 +72,7 @@ object MediaInfo {
         client.newCall(request(url, referer, ua, cookie, head = false, range = "bytes=0-0")).execute().use { r ->
             val fromRange = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
             val len = fromRange ?: if (r.code == 200) (r.header("Content-Length")?.toLongOrNull() ?: -1L) else -1L
-            return Info(len, mime = r.header("Content-Type")?.substringBefore(';')?.trim())
+            return Info(len, mime = r.header("Content-Type")?.substringBefore(';')?.trim(), ok = r.isSuccessful)
         }
     }
 

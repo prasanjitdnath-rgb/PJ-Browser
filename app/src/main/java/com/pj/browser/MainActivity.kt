@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val handler = Handler(Looper.getMainLooper())
     private var internalNav = false
+    private var mediaTab: Tab? = null
     private var shortcutVersion = ShortcutStore.version
 
     private val fileChooser =
@@ -181,6 +182,7 @@ class MainActivity : AppCompatActivity() {
             tabs.clear()
             current = null
             container.removeAllViews()
+            mediaTab = null
             old.forEach { it.scriptHandler?.remove(); it.webView.destroy() }
             createTab(Prefs.home)
             closeTabSwitcher()
@@ -199,14 +201,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         BgPlay.pauseAll = { tabs.forEach { it.webView.evaluateJavascript(Scripts.PAUSE_ALL, null) } }
-        BgPlay.toggle = { current?.webView?.evaluateJavascript(Scripts.TOGGLE, null) }
-        BgPlay.query = { cb ->
-            val t = current
-            if (t == null) cb(null)
-            else t.webView.evaluateJavascript(Scripts.STATE) { r -> cb(parsePlayState(r, t.title)) }
-        }
+        BgPlay.toggle = { (mediaTab ?: current)?.webView?.evaluateJavascript(Scripts.TOGGLE, null) }
+        BgPlay.query = { cb -> queryPlayback(cb) }
         BgPlay.command = { cmd, arg ->
-            current?.webView?.evaluateJavascript(
+            (mediaTab ?: current)?.webView?.evaluateJavascript(
                 when (cmd) { "next" -> Scripts.NEXT; "prev" -> Scripts.PREV; else -> Scripts.seek(arg) }, null
             )
         }
@@ -217,7 +215,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     tabSwitcher.visibility == View.VISIBLE -> closeTabSwitcher()
                     customView != null -> hideCustomView()
-                    tab != null && tab.webView.canGoBack() -> tab.webView.goBack()
+                    tab != null && tab.webView.canGoBack() -> goBackFast(tab)
                     tabs.size > 1 && tab != null -> closeTab(tab)
                     else -> finish()
                 }
@@ -481,17 +479,24 @@ class MainActivity : AppCompatActivity() {
                 tab.url = url
                 tab.loading = true
                 synchronized(tab.media) { tab.media.clear() }
+                // text first: hold network images back until the page is mostly loaded
+                if (Prefs.fastLoad && Prefs.pageImages && !isHomeUrl(url)) view.settings.blockNetworkImage = true
                 if (tab === current) updateUi()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 tab.url = url
                 tab.loading = false
+                view.settings.blockNetworkImage = false
+                if (!tab.incognito) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
                 tab.title = view.title?.takeIf { it.isNotBlank() } ?: url
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     view.evaluateJavascript(Scripts.init(), null)
                 }
-                if (!tab.incognito && url.startsWith("http")) history.add(tab.title, url)
+                if (!tab.incognito && url.startsWith("http")) {
+                    val ti = tab.title
+                    Bg.io.execute { history.add(ti, url) }
+                }
                 if (tab === current) updateUi()
             }
 
@@ -506,6 +511,7 @@ class MainActivity : AppCompatActivity() {
 
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (newProgress >= 65 && view.settings.blockNetworkImage) view.settings.blockNetworkImage = false
                 if (tab !== current) return
                 progress.progress = newProgress
                 progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
@@ -548,6 +554,7 @@ class MainActivity : AppCompatActivity() {
         val s = tab.webView.settings
         s.javaScriptEnabled = Prefs.javascript
         s.textZoom = Prefs.textSize
+        s.loadsImagesAutomatically = Prefs.pageImages
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, Prefs.darkWeb)
         }
@@ -568,12 +575,47 @@ class MainActivity : AppCompatActivity() {
         return changed
     }
 
+    private fun setKeepAlive(t: Tab, on: Boolean) {
+        t.keepAlive = on
+        (t.webView as? PJWebView)?.keepAlive = on
+    }
+
+    /** Detach a tab from the screen and pause it (it is not playing anything). */
+    private fun suspendTab(t: Tab) {
+        setKeepAlive(t, false)
+        (t.webView.parent as? ViewGroup)?.removeView(t.webView)
+        t.webView.onPause()
+        t.paused = true
+    }
+
     private fun switchTo(tab: Tab) {
-        current?.let { if (it !== tab && tabs.contains(it)) { captureThumb(it); it.webView.onPause() } }
+        val prev = current
+        if (prev != null && prev !== tab && tabs.contains(prev)) {
+            captureThumb(prev)
+            if (Prefs.bgPlay) {
+                // Background play: keep the tab running (hidden). If nothing is playing, pause it.
+                setKeepAlive(prev, true)
+                prev.webView.evaluateJavascript(Scripts.IS_PLAYING) { r ->
+                    if (r != "true" && prev !== current && tabs.contains(prev)) suspendTab(prev)
+                }
+            } else {
+                suspendTab(prev)
+            }
+        }
         current = tab
-        (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
-        container.removeAllViews()
-        container.addView(tab.webView)
+        setKeepAlive(tab, false)
+        tab.paused = false
+
+        for (i in container.childCount - 1 downTo 0) {
+            val c = container.getChildAt(i)
+            val owner = tabs.firstOrNull { it.webView === c }
+            if (c !== tab.webView && (owner == null || !owner.keepAlive)) container.removeViewAt(i)
+        }
+        (tab.webView.parent as? ViewGroup)?.let { if (it !== container) it.removeView(tab.webView) }
+        if (tab.webView.parent == null) container.addView(tab.webView)
+        tab.webView.visibility = View.VISIBLE
+        tab.webView.bringToFront()
+        tabs.forEach { if (it !== tab && it.keepAlive) it.webView.visibility = View.INVISIBLE }
         tab.webView.onResume()
         progress.visibility = View.GONE
         updateUi()
@@ -584,12 +626,42 @@ class MainActivity : AppCompatActivity() {
         if (idx < 0) return
         val wasCurrent = tab === current
         tabs.removeAt(idx)
+        if (mediaTab === tab) mediaTab = null
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
         tab.scriptHandler?.remove()
         tab.webView.destroy()
         if (tabs.isEmpty()) createTab(Prefs.home)
         else if (wasCurrent) switchTo(tabs[minOf(idx, tabs.size - 1)])
         else updateUi()
+    }
+
+    private fun goBackFast(tab: Tab) {
+        if (Prefs.fastLoad && !tab.incognito) tab.webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+        tab.webView.goBack()
+    }
+
+    /** Looks at every running tab (not just the visible one) and reports the one that is playing. */
+    private fun queryPlayback(cb: (PlayState?) -> Unit) {
+        val list = tabs.filter { !it.paused }
+        if (list.isEmpty()) { cb(null); return }
+        val results = arrayOfNulls<PlayState>(list.size)
+        var remaining = list.size
+        list.forEachIndexed { i, t ->
+            t.webView.evaluateJavascript(Scripts.STATE) { r ->
+                results[i] = parsePlayState(r, t.title)
+                remaining--
+                if (remaining == 0) {
+                    var idx = results.indexOfFirst { it?.playing == true }
+                    if (idx < 0) {
+                        val mi = mediaTab?.let { list.indexOf(it) } ?: -1
+                        idx = if (mi >= 0 && results[mi]?.hasMedia == true) mi else (current?.let { list.indexOf(it) } ?: -1)
+                    }
+                    if (idx < 0) idx = 0
+                    mediaTab = list[idx]
+                    cb(results[idx])
+                }
+            }
+        }
     }
 
     private fun captureThumb(tab: Tab) {
@@ -728,7 +800,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val bookmarked = bookmarks.contains(tab.url)
-        circle(R.drawable.ic_arrow_back, "Back", tab.webView.canGoBack()) { tab.webView.goBack() }
+        circle(R.drawable.ic_arrow_back, "Back", tab.webView.canGoBack()) { goBackFast(tab) }
         circle(R.drawable.ic_arrow_forward, "Forward", tab.webView.canGoForward()) { tab.webView.goForward() }
         circle(
             if (bookmarked) R.drawable.ic_star else R.drawable.ic_star_border, "Bookmark",
@@ -877,7 +949,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {
             }
-            showMediaSheet(tab, found.values.sortedBy { it.kind.ordinal }.take(300))
+            showMediaSheet(tab, found.values.filter { Prefs.mediaImages || it.kind != MediaKind.IMAGE }.sortedBy { it.kind.ordinal }.take(300))
         }
     }
 
@@ -897,7 +969,7 @@ class MainActivity : AppCompatActivity() {
         val labels = mapOf<MediaKind?, String>(null to "All", MediaKind.VIDEO to "Video", MediaKind.AUDIO to "Audio", MediaKind.IMAGE to "Images")
 
         val all = ArrayList(initial)
-        var shown: List<SniffedMedia> = all
+        var shown: List<SniffedMedia> = emptyList()
         var filter: MediaKind? = null
         val ua = tab.webView.settings.userAgentString
         val host = Uri.parse(tab.url).host?.lowercase() ?: ""
@@ -905,27 +977,50 @@ class MainActivity : AppCompatActivity() {
         val sem = Semaphore(4)
         lateinit var adapter: MediaAdapter
 
+        var dirty = false
+
+        fun visible(m: SniffedMedia): Boolean = !Prefs.mediaOnlyWorking || MediaInfo.cached(m.url)?.ok != false
+
+        /** working + known size first (largest on top), then working streams, then still checking, then broken. */
+        fun rank(m: SniffedMedia): Int {
+            val i = MediaInfo.cached(m.url)
+            return when { i == null -> 2; !i.ok -> 3; i.size > 0 -> 0; else -> 1 }
+        }
+        val order = compareBy<SniffedMedia>(
+            { rank(it) },
+            { -(MediaInfo.cached(it.url)?.size ?: 0L) },
+            { -(MediaInfo.cached(it.url)?.durationSec ?: 0) },
+            { it.kind.ordinal }
+        )
+
         fun refreshHeader() {
             val known = shown.mapNotNull { MediaInfo.cached(it.url)?.size?.takeIf { s -> s > 0 } }
             val total = known.sum()
-            sub.text = if (shown.isEmpty()) "" else
-                "${shown.size} item(s)" + if (total > 0) "  \u2022  ${Naming.fmtBytes(total)}" + (if (known.size < shown.size) "+" else "") else ""
+            val hidden = all.count { !visible(it) }
+            sub.text = if (shown.isEmpty() && hidden == 0) "" else
+                "${shown.size} item(s)" +
+                    (if (total > 0) "  \u2022  ${Naming.fmtBytes(total)}" + (if (known.size < shown.size) "+" else "") else "") +
+                    (if (hidden > 0) "  \u2022  $hidden unavailable hidden" else "")
             btnAll.text = "Download all (${shown.size})"
             btnAll.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
         }
 
         fun applyFilter() {
-            shown = all.filter { filter == null || it.kind == filter }
-            adapter.submit(shown)
+            val newShown = all.filter { (filter == null || it.kind == filter) && visible(it) }.sortedWith(order)
+            val changed = newShown.map { it.url } != shown.map { it.url }
+            shown = newShown
+            if (changed) adapter.submit(shown)
             val selectedColor = Color.WHITE
             chips.forEach { (k, tv) ->
-                val count = if (k == null) all.size else all.count { it.kind == k }
+                val count = all.count { visible(it) && (k == null || it.kind == k) }
                 tv.text = "${labels[k]} $count"
                 tv.visibility = if (k != null && count == 0) View.GONE else View.VISIBLE
                 val sel = k == filter
                 tv.setBackgroundResource(if (sel) R.drawable.bg_chip_sel else R.drawable.bg_tabchip)
                 tv.setTextColor(if (sel) selectedColor else primaryTextColor())
             }
+            empty.text = if (all.isNotEmpty() && shown.isEmpty()) "No working media links found on this page."
+            else "No media found yet.\nPlay a video or audio on the page, then tap the download button again."
             empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
             if (all.isEmpty() && SiteExtractors.isYouTube(host)) {
                 empty.text = "YouTube videos can't be downloaded in PJ Browser (YouTube's terms don't allow it).\nUse YouTube Premium's offline feature instead."
@@ -940,7 +1035,7 @@ class MainActivity : AppCompatActivity() {
                     scope.launch {
                         sem.withPermit { MediaInfo.load(m, tab.url, ua, CookieManager.getInstance().getCookie(m.url)) }
                         adapter.notifyInfo(m.url)
-                        refreshHeader()
+                        dirty = true
                     }
                 }
             }
@@ -990,6 +1085,13 @@ class MainActivity : AppCompatActivity() {
 
         applyFilter()
         loadSizes(all)
+        // re-sort a few times per second while sizes / link checks arrive (no jumping on every result)
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(700)
+                if (dirty) { dirty = false; applyFilter() }
+            }
+        }
 
         // Dailymotion / Vimeo / Facebook / Instagram helpers (public videos only)
         fun runExtractor(html: String?) {

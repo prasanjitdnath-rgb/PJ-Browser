@@ -48,6 +48,8 @@
         <activity android:name=".LibraryActivity" android:exported="false" />
         <activity
             android:name=".PlayerActivity"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
             android:exported="false" />
 

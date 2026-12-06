@@ -10,6 +10,7 @@ data class Entry(val title: String, val url: String, val time: Long = 0L)
 class UrlStore(ctx: Context, private val key: String, private val max: Int) {
     private val prefs = ctx.getSharedPreferences("pj_stores", Context.MODE_PRIVATE)
 
+    @Synchronized
     fun list(): List<Entry> {
         return try {
             val arr = JSONArray(prefs.getString(key, "[]"))
@@ -28,16 +29,21 @@ class UrlStore(ctx: Context, private val key: String, private val max: Int) {
         prefs.edit().putString(key, arr.toString()).apply()
     }
 
+    @Synchronized
     fun add(title: String, url: String) {
         val l = list().filter { it.url != url }.toMutableList()
         l.add(0, Entry(title, url, System.currentTimeMillis()))
         save(l.take(max))
     }
 
+    @Synchronized
     fun update(oldUrl: String, title: String, url: String) =
         save(list().map { if (it.url == oldUrl) it.copy(title = title, url = url) else it })
 
+    @Synchronized
     fun remove(url: String) = save(list().filter { it.url != url })
+    @Synchronized
     fun contains(url: String) = list().any { it.url == url }
+    @Synchronized
     fun clear() = save(emptyList())
 }

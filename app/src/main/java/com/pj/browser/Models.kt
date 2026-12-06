@@ -23,6 +23,8 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     var thumb: Bitmap? = null
     var scriptHandler: ScriptHandler? = null
     var scriptSig: Int = 0
+    var keepAlive: Boolean = false
+    var paused: Boolean = false
     val media = LinkedHashMap<String, SniffedMedia>()
 }
 
@@ -42,3 +44,8 @@ data class DownloadTask(
     val isHls: Boolean = false,
     val speedBps: Long = 0
 )
+
+/** Shared single-thread executor for small background jobs (history, favicons). */
+object Bg {
+    val io: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+}

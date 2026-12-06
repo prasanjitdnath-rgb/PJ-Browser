@@ -12,12 +12,14 @@ object Favicons {
 
     fun save(ctx: Context, host: String?, icon: Bitmap?) {
         if (host.isNullOrBlank() || icon == null) return
-        try {
-            val f = File(dir(ctx), name(host))
-            if (f.exists()) return
-            val scaled = Bitmap.createScaledBitmap(icon, 64, 64, true)
-            FileOutputStream(f).use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        } catch (_: Exception) {
+        val f = File(dir(ctx), name(host))
+        if (f.exists()) return
+        val scaled = try { Bitmap.createScaledBitmap(icon, 64, 64, true) } catch (_: Exception) { return }
+        Bg.io.execute {
+            try {
+                FileOutputStream(f).use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            } catch (_: Exception) {
+            }
         }
     }
 

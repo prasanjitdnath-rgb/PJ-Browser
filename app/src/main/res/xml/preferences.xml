@@ -73,12 +73,35 @@
             app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Speed &amp; data">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="fast_load"
+            app:summary="Shows text first, loads images after, lazy-loads off-screen images and reuses cached pages when going back"
+            app:title="Faster page loading" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="page_images"
+            app:summary="Turn off to browse faster and save data (pages show without pictures)"
+            app:title="Load images on pages" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Video, audio &amp; downloads">
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:key="bg_play"
             app:summary="Keep video / audio playing when you leave the app or turn off the screen"
             app:title="Background play" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="media_images"
+            app:summary="Include pictures in the “Media on this page” list (turn off to list only video and audio)"
+            app:title="Show images in media list" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="media_only_working"
+            app:summary="Hide links that do not respond. Working links are listed first, largest files at the top"
+            app:title="Show only working links" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="resume_playback"

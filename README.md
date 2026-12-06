@@ -27,6 +27,19 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.4.0
+
+- **Background play across tabs** – with *Background play* on, a tab that is playing keeps running (hidden) when you switch to another
+  tab, open Settings/Downloads, minimise the app or lock the screen; the notification controls the tab that is actually playing.
+- **MX-style built-in player** – full screen / cutout aware, double-tap left/right = -10 s / +10 s (centre = play/pause), swipe
+  horizontally to seek, swipe the left side for brightness and the right side for volume, pinch to zoom, hold for fast speed, speed
+  menu 0.25x-4x, subtitles (embedded tracks + load .srt/.vtt/.ass file), audio track picker, screen size modes (fit / stretch / zoom),
+  rotation lock, controls lock, repeat, picture-in-picture, remembered position.
+- **Media list** – images can be switched off in Settings; broken links are hidden (switchable); working links are listed first with
+  the largest files on top.
+- **Faster pages** – text first / images later, lazy-loaded off-screen images, cached back navigation, bigger tracker blocklist with
+  O(1) lookups, history / icons saved off the UI thread, parallel DNS lookups with a longer cache. Settings -> Speed & data.
+
 ## What's new in 1.3.0
 
 - **Editable home shortcuts** – long-press a shortcut: Open in new / private tab, **Edit**, **Delete**, Copy link; tap **Add** to create

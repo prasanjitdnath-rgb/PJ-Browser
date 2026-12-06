@@ -56,41 +56,38 @@ object DnsManager {
             emptyList()
         }
         if (result.isEmpty()) return Dns.SYSTEM.lookup(host)
-        cache[key] = Entry(result, System.currentTimeMillis() + 60_000)
+        cache[key] = Entry(result, System.currentTimeMillis() + 300_000)
         return result
     }
 
     fun clearCache() = cache.clear()
 
-    private fun doh(base: String, host: String): List<InetAddress> {
+    private val dnsPool = java.util.concurrent.Executors.newCachedThreadPool()
+
+    private fun dohType(base: String, host: String, type: String): List<InetAddress> {
         val out = ArrayList<InetAddress>()
-        for (type in listOf("A", "AAAA")) {
-            val url = base.toHttpUrl().newBuilder().addQueryParameter("name", host).addQueryParameter("type", type).build()
-            val req = Request.Builder().url(url).header("Accept", "application/dns-json").build()
-            http.newCall(req).execute().use { r ->
-                if (!r.isSuccessful) return@use
-                val arr = JSONObject(r.body?.string() ?: "{}").optJSONArray("Answer") ?: return@use
-                for (i in 0 until arr.length()) {
-                    val a = arr.getJSONObject(i)
-                    val t = a.optInt("type")
-                    if (t == 1 || t == 28) out.add(InetAddress.getByName(a.getString("data")))
-                }
+        val url = base.toHttpUrl().newBuilder().addQueryParameter("name", host).addQueryParameter("type", type).build()
+        val req = Request.Builder().url(url).header("Accept", "application/dns-json").build()
+        http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return@use
+            val arr = JSONObject(r.body?.string() ?: "{}").optJSONArray("Answer") ?: return@use
+            for (i in 0 until arr.length()) {
+                val a = arr.getJSONObject(i)
+                val t = a.optInt("type")
+                if (t == 1 || t == 28) out.add(InetAddress.getByName(a.getString("data")))
             }
         }
         return out
     }
 
-    private fun udp(server: String, host: String): List<InetAddress> {
-        val out = ArrayList<InetAddress>()
-        for (qtype in intArrayOf(1, 28)) {
-            try {
-                out.addAll(udpQuery(server, host, qtype))
-            } catch (e: Exception) {
-                if (qtype == 1) throw e
-            }
-        }
-        return out
-    }
+    /** A and AAAA are asked at the same time (parallel) so a lookup costs one round trip. */
+    private fun doh(base: String, host: String): List<InetAddress> =
+        listOf("A", "AAAA").map { type -> dnsPool.submit<List<InetAddress>> { dohType(base, host, type) } }
+            .flatMap { f -> try { f.get(6, TimeUnit.SECONDS) } catch (_: Exception) { emptyList() } }
+
+    private fun udp(server: String, host: String): List<InetAddress> =
+        intArrayOf(1, 28).map { q -> dnsPool.submit<List<InetAddress>> { udpQuery(server, host, q) } }
+            .flatMap { f -> try { f.get(4, TimeUnit.SECONDS) } catch (_: Exception) { emptyList() } }
 
     private fun udpQuery(server: String, host: String, qtype: Int): List<InetAddress> {
         val bos = ByteArrayOutputStream()
@@ -195,7 +192,8 @@ object LocalProxy {
     private fun handle(client: Socket) {
         var remote: Socket? = null
         try {
-            val cin = BufferedInputStream(client.getInputStream())
+            client.tcpNoDelay = true
+            val cin = BufferedInputStream(client.getInputStream(), 32 * 1024)
             val cout = client.getOutputStream()
             val requestLine = readLine(cin) ?: return
             val headers = ArrayList<String>()
@@ -248,6 +246,7 @@ object LocalProxy {
         for (a in DnsManager.lookup(host)) {
             try {
                 val s = Socket()
+                s.tcpNoDelay = true
                 s.connect(InetSocketAddress(a, port), 15000)
                 return s
             } catch (e: Exception) {
@@ -258,12 +257,11 @@ object LocalProxy {
     }
 
     private fun copy(i: InputStream, o: OutputStream) {
-        val buf = ByteArray(16 * 1024)
+        val buf = ByteArray(32 * 1024)
         while (true) {
             val n = i.read(buf)
             if (n < 0) break
             o.write(buf, 0, n)
-            o.flush()
         }
     }
 

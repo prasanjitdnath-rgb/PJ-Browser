@@ -33,20 +33,142 @@ object MediaSniffer {
 object AdBlocker {
     val enabled: Boolean get() = Prefs.adBlock
 
-    private val hosts = setOf(
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
-        "google-analytics.com", "adnxs.com", "adsrvr.org", "amazon-adsystem.com", "taboola.com",
-        "outbrain.com", "criteo.com", "criteo.net", "scorecardresearch.com", "quantserve.com",
-        "moatads.com", "pubmatic.com", "rubiconproject.com", "openx.net", "casalemedia.com",
-        "advertising.com", "adform.net", "yieldmo.com", "smartadserver.com", "33across.com",
-        "bidswitch.net", "mgid.com", "popads.net", "propellerads.com", "exoclick.com",
-        "juicyads.com", "trafficjunky.com", "adcolony.com", "applovin.com", "revcontent.com",
-        "zedo.com", "teads.tv", "adskeeper.com", "onclickads.net", "hotjar.com", "adsterra.com"
+    private val hosts: HashSet<String> = hashSetOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "google-analytics.com",
+        "googletagservices.com",
+        "adnxs.com",
+        "adsrvr.org",
+        "amazon-adsystem.com",
+        "taboola.com",
+        "outbrain.com",
+        "criteo.com",
+        "criteo.net",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "moatads.com",
+        "pubmatic.com",
+        "rubiconproject.com",
+        "openx.net",
+        "casalemedia.com",
+        "advertising.com",
+        "adform.net",
+        "yieldmo.com",
+        "smartadserver.com",
+        "33across.com",
+        "bidswitch.net",
+        "mgid.com",
+        "popads.net",
+        "propellerads.com",
+        "exoclick.com",
+        "juicyads.com",
+        "trafficjunky.com",
+        "adcolony.com",
+        "applovin.com",
+        "revcontent.com",
+        "zedo.com",
+        "teads.tv",
+        "adskeeper.com",
+        "onclickads.net",
+        "hotjar.com",
+        "adsterra.com",
+        "adcash.com",
+        "clickadu.com",
+        "hilltopads.net",
+        "popcash.net",
+        "richpush.co",
+        "a-ads.com",
+        "ad-maven.com",
+        "admaven.com",
+        "adtng.com",
+        "trafficfactory.biz",
+        "tsyndicate.com",
+        "realsrv.com",
+        "adsco.re",
+        "bidr.io",
+        "contextweb.com",
+        "lijit.com",
+        "sharethrough.com",
+        "triplelift.com",
+        "indexww.com",
+        "sovrn.com",
+        "media.net",
+        "adblade.com",
+        "nativeads.com",
+        "content.ad",
+        "ligatus.com",
+        "zemanta.com",
+        "serving-sys.com",
+        "flashtalking.com",
+        "innovid.com",
+        "adition.com",
+        "ml314.com",
+        "krxd.net",
+        "bluekai.com",
+        "demdex.net",
+        "everesttech.net",
+        "omtrdc.net",
+        "2o7.net",
+        "chartbeat.net",
+        "mouseflow.com",
+        "crazyegg.com",
+        "inmobi.com",
+        "mopub.com",
+        "vungle.com",
+        "ironsrc.com",
+        "supersonicads.com",
+        "smaato.net",
+        "tapjoy.com",
+        "startappservice.com",
+        "chartboost.com",
+        "adfox.ru",
+        "mc.yandex.ru",
+        "googleads.g.doubleclick.net",
+        "pagead2.googlesyndication.com",
+        "tpc.googlesyndication.com",
+        "stats.g.doubleclick.net",
+        "adsymptotic.com",
+        "rlcdn.com",
+        "agkn.com",
+        "tapad.com",
+        "turn.com",
+        "mathtag.com",
+        "adsafeprotected.com",
+        "doubleverify.com",
+        "247realmedia.com",
+        "atdmt.com",
+        "revjet.com",
+        "undertone.com",
+        "conversantmedia.com",
+        "lkqd.net",
+        "spotxchange.com",
+        "springserve.com",
+        "tremorhub.com",
+        "connatix.com",
+        "primis.tech",
+        "minutemedia-prebid.com",
+        "adgrx.com",
+        "dianomi.com",
+        "yieldlab.net",
+        "improvedigital.com",
+        "1rx.io",
+        "gumgum.com",
+        "cpmstar.com"
     )
 
+    /** Walks up the domain labels (a.b.example.com -> b.example.com -> example.com): O(labels), no scanning. */
     fun isBlocked(host: String): Boolean {
-        val h = host.lowercase()
-        return hosts.any { h == it || h.endsWith(".$it") }
+        var h = host.lowercase()
+        while (true) {
+            if (hosts.contains(h)) return true
+            val i = h.indexOf('.')
+            if (i < 0) return false
+            h = h.substring(i + 1)
+            if (h.indexOf('.') < 0) return false
+        }
     }
 }
 
@@ -97,11 +219,12 @@ object Scripts {
         .replace("%BG%", Prefs.bgPlay.toString())
         .replace("%RATE%", Prefs.fmt(Prefs.defaultSpeed))
         .replace("%RESUME%", Prefs.resume.toString())
+        .replace("%FAST%", Prefs.fastLoad.toString())
 
     private val INIT: String = """
 (function(){
   if(window.__pjInit) return; window.__pjInit=true;
-  var HOLD=%HOLD%, HOLDON=%HOLDON%, BG=%BG%, RESUME=%RESUME%;
+  var HOLD=%HOLD%, HOLDON=%HOLDON%, BG=%BG%, RESUME=%RESUME%, FAST=%FAST%;
   window.__pjRate=%RATE%;
   try{
     if(navigator.mediaSession && !window.__pjMS){
@@ -159,6 +282,16 @@ object Scripts {
     document.addEventListener('contextmenu',function(e){ if(held||justHeld){ e.preventDefault(); } },true);
   }
 
+  if(FAST){
+    try{
+      var lz=function(n){ if((n.tagName==='IMG'||n.tagName==='IFRAME') && !n.hasAttribute('loading')) n.setAttribute('loading','lazy'); };
+      new MutationObserver(function(ms){
+        for(var i=0;i<ms.length;i++){ var a=ms[i].addedNodes;
+          for(var j=0;j<a.length;j++){ var n=a[j];
+            if(n.nodeType===1){ lz(n); if(n.querySelectorAll){ var q=n.querySelectorAll('img,iframe'); for(var k=0;k<q.length;k++) lz(q[k]); } } } }
+      }).observe(document.documentElement,{childList:true,subtree:true});
+    }catch(e){}
+  }
   function fmtT(s){s=Math.floor(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),c=s%60;return (h?h+':'+('0'+m).slice(-2):m)+':'+('0'+c).slice(-2);}
   if(RESUME && window.PJMedia){
     var pend={}, lastSave=0;
