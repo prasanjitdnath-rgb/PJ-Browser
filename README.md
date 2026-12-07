@@ -40,6 +40,8 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
   download (long-press -> Extract audio). Videos that only contain sound (an "MP4" with just audio) are saved as music automatically.
 - **Auto-skip ads** – taps "Skip" buttons for you (YouTube, Dailymotion, "Skip ad" everywhere). Add your own sites with a simple form
   (website + button text, optional CSS selector): Settings -> *Auto-skip rules* or Menu -> *Add auto-skip rule for this site*.
+  It finds any visible button/label reading just "Skip" / "Skip ad(s)" (also icon-only ones via aria-label) on pages with a video,
+  presses it, and if the site ignores that it sends a real screen tap (YouTube / Dailymotion / your own rule sites only).
 
 ## What's new in 1.4.0
 

@@ -323,44 +323,108 @@ object Scripts {
   }
   if(SKIPON){
     try{
-      var nrm=function(x){ return (x||'').toLowerCase().replace(/[^\p{L}\p{N} ]/gu,'').replace(/\s+/g,' ').trim(); };
-      var vis=function(e){
-        if(!e||!e.getBoundingClientRect) return false;
-        var r=e.getBoundingClientRect(); if(r.width<2||r.height<2) return false;
-        var cs=getComputedStyle(e);
-        return cs.visibility!=='hidden'&&cs.display!=='none'&&cs.opacity!=='0'&&!e.disabled;
-      };
-      var fire=function(e){
-        var now=Date.now(); if(e.__pjClk&&now-e.__pjClk<1500) return; e.__pjClk=now;
-        try{ ['pointerdown','mousedown','pointerup','mouseup'].forEach(function(t){
-          e.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})); }); }catch(x){}
-        try{ e.click(); }catch(x){}
-      };
+      var nrm=function(x){ return (x||'').toLowerCase().replace(/[^\p{L}\p{N} ]/gu,' ').replace(/\s+/g,' ').trim(); };
       var host=location.hostname.toLowerCase();
-      setInterval(function(){
-        var rules=window.__pjSkipRules||[];
+      var CAND='button,[role=button],a,[tabindex],[class*=skip],[id*=skip],[aria-label*=skip i],[title*=skip i],span,div';
+      var shadows=[], tickN=0, tries=0, lastHit=0, lastSeen=0, lastNative=0;
+      var vis=function(e){
+        if(!e||!e.getBoundingClientRect||e.disabled) return false;
+        var r=e.getBoundingClientRect(); if(r.width<4||r.height<4) return false;
+        if(r.bottom<0||r.right<0||r.top>innerHeight||r.left>innerWidth) return false;
+        var cs=getComputedStyle(e);
+        return cs.visibility!=='hidden'&&cs.display!=='none'&&parseFloat(cs.opacity)>0.05;
+      };
+      var okText=function(t,w){ return t===w||t===w+' ad'||t===w+' ads'||t===w+' advertisement'; };
+      var clickable=function(e){ return e.closest?(e.closest('button,a,[role=button]')||e):e; };
+      // simplest possible match: any visible element whose text (or aria-label) is "Skip" / "Skip ad(s)"
+      var findAll=function(root,wants,out){
+        var q; try{ q=root.querySelectorAll(CAND); }catch(ex){ return; }
+        for(var i=0;i<q.length;i++){
+          var n=q[i], tg=n.tagName;
+          if((tg==='SPAN'||tg==='DIV') && n.firstElementChild) continue;
+          var raw=n.textContent||'', lab=(n.getAttribute&&(n.getAttribute('aria-label')||n.getAttribute('title')))||'';
+          if(raw.length>24 && lab.length>24) continue;
+          var t=raw.length<=24?nrm(raw):'', a=lab.length<=24?nrm(lab):'';
+          for(var k=0;k<wants.length;k++){
+            if(okText(t,wants[k])||okText(a,wants[k])){ var c=clickable(n); if(out.indexOf(c)<0 && vis(c)) out.push(c); break; }
+          }
+        }
+      };
+      // synthetic touch + mouse + click sequence at the centre of the button
+      var press=function(e){
+        var r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+        var mo={bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,screenX:x,screenY:y,button:0,buttons:1};
+        var po={bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,pointerId:1,pointerType:'touch',isPrimary:true,button:0,buttons:1,width:1,height:1};
+        var go=function(type,C,init){ try{ e.dispatchEvent(new C(type,init)); }catch(ex){} };
+        var tc=null;
+        try{ if(window.Touch&&window.TouchEvent) tc=new Touch({identifier:7,target:e,clientX:x,clientY:y,pageX:x+scrollX,pageY:y+scrollY}); }catch(ex){}
+        var te=function(type,on){ if(!tc) return; try{ e.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,composed:true,touches:on?[tc]:[],targetTouches:on?[tc]:[],changedTouches:[tc]})); }catch(ex){} };
+        try{ e.focus(); }catch(ex){}
+        if(window.PointerEvent) go('pointerdown',PointerEvent,po);
+        te('touchstart',true);
+        if(window.PointerEvent) go('pointerup',PointerEvent,po);
+        te('touchend',false);
+        go('mousedown',MouseEvent,mo); go('mouseup',MouseEvent,mo);
+        try{ e.click(); }catch(ex){}
+      };
+      // viewport point -> top frame -> native app, which sends a real (trusted) screen tap
+      var up=function(cx,cy){
+        if(window.top===window){
+          var vv=window.visualViewport, ox=vv?vv.offsetLeft:0, oy=vv?vv.offsetTop:0, vw=vv?vv.width:innerWidth, vh=vv?vv.height:innerHeight;
+          if(window.PJMedia&&vw>0&&vh>0) PJMedia.postMessage(JSON.stringify({t:'tap',fx:(cx-ox)/vw,fy:(cy-oy)/vh}));
+        } else {
+          try{ window.parent.postMessage({__pjTap:1,fx:cx/innerWidth,fy:cy/innerHeight},'*'); }catch(ex){}
+        }
+      };
+      window.addEventListener('message',function(ev){
+        var d=ev.data; if(!d||typeof d!=='object'||d.__pjTap!==1) return;
+        var fs=document.getElementsByTagName('iframe');
+        for(var i=0;i<fs.length;i++){ if(fs[i].contentWindow===ev.source){
+          var r=fs[i].getBoundingClientRect(); up(r.left+d.fx*r.width, r.top+d.fy*r.height); break; } }
+      });
+      var nativeTap=function(e){
+        var r=e.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2;
+        var rt=(e.getRootNode&&e.getRootNode().elementFromPoint)?e.getRootNode():document;
+        var hit=rt.elementFromPoint(cx,cy);
+        if(!hit||!(hit===e||e.contains(hit)||hit.contains(e))) return;   // never tap something else
+        up(cx,cy);
+      };
+      var tick=function(){
+        tickN++;
+        var vid=!!document.querySelector('video');
+        var rules=window.__pjSkipRules||[], wants=[], sels=[];
+        if(vid||/(^|\.)(youtube|youtu|dailymotion)\./.test(host+'.')) wants.push('skip');
         for(var i=0;i<rules.length;i++){
           var r=rules[i]; if(r.on===false) continue;
           var site=(r.site||'*').toLowerCase();
           if(site!=='*' && host.indexOf(site)<0) continue;
-          if(site==='*' && !document.querySelector('video')) continue;
-          if(r.sel){
-            try{ var q=document.querySelectorAll(r.sel); for(var k=0;k<q.length;k++){ if(vis(q[k])) fire(q[k]); } }catch(x){}
-          }
-          if(r.text){
-            var want=nrm(r.text); if(!want) continue;
-            var c=document.querySelectorAll('button,a,[role=button],[class*=skip],[id*=skip],div[tabindex],span');
-            for(var j=0;j<c.length&&j<500;j++){
-              var el=c[j]; if(!vis(el)) continue;
-              var t=nrm(el.textContent);
-              if(t&&t.length<=24&&(t===want||t===want+' ad'||t===want+' ads')){
-                var tgt=el.closest('button,a,[role=button]')||el.querySelector('button,a,[role=button]')||el;
-                fire(tgt); break;
-              }
-            }
-          }
+          if(site==='*' && !vid) continue;
+          if(r.sel) sels.push(r.sel);
+          var w=nrm(r.text); if(w && wants.indexOf(w)<0) wants.push(w);
         }
-      },700);
+        if(!wants.length&&!sels.length) return;
+        if(tickN%10===1){
+          shadows=[]; var all=document.querySelectorAll('*');
+          for(var a=0;a<all.length&&shadows.length<60;a++){ if(all[a].shadowRoot) shadows.push(all[a].shadowRoot); }
+        }
+        var roots=[document].concat(shadows), found=[];
+        for(var ri=0;ri<roots.length;ri++){
+          for(var s=0;s<sels.length;s++){
+            try{ var q=roots[ri].querySelectorAll(sels[s]); for(var k=0;k<q.length;k++){ if(vis(q[k])&&found.indexOf(q[k])<0) found.push(q[k]); } }catch(ex){}
+          }
+          if(wants.length) findAll(roots[ri],wants,found);
+        }
+        var now=Date.now();
+        if(!found.length){ if(now-lastSeen>2500) tries=0; return; }
+        lastSeen=now;
+        if(now-lastHit<800||tries>12) return;
+        lastHit=now; tries++;
+        var e=found[0];
+        press(e);
+        // still on screen after the first try -> the site ignores fake clicks, so send a real tap
+        if(tries>=2 && now-lastNative>1200){ lastNative=now; nativeTap(e); }
+      };
+      setInterval(function(){ try{ tick(); }catch(ex){} },500);
     }catch(e){}
   }
   function fmtT(s){s=Math.floor(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),c=s%60;return (h?h+':'+('0'+m).slice(-2):m)+':'+('0'+c).slice(-2);}

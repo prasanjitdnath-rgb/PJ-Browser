@@ -419,18 +419,19 @@ class MainActivity : AppCompatActivity() {
         // playback-position bridge (remember where videos / music stopped)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             try {
-                WebViewCompat.addWebMessageListener(wv, "PJMedia", setOf("*")) { _, message, _, _, reply ->
-                    if (!Prefs.resume) return@addWebMessageListener
+                WebViewCompat.addWebMessageListener(wv, "PJMedia", setOf("*")) { _, message, _, isMainFrame, reply ->
                     val d = try { JSONObject(message.data ?: return@addWebMessageListener) } catch (_: Exception) { return@addWebMessageListener }
                     val k = d.optString("key")
                     when (d.optString("t")) {
-                        "get" -> ResumeStore.get(k)?.let {
+                        // auto-skip fallback: real screen tap on the "Skip" button (only trusted sites, main frame only)
+                        "tap" -> if (isMainFrame && Prefs.autoSkip) nativeTap(tab, d.optDouble("fx", -1.0), d.optDouble("fy", -1.0))
+                        "get" -> if (Prefs.resume) ResumeStore.get(k)?.let {
                             reply.postMessage(JSONObject().put("t", "pos").put("key", k).put("pos", it / 1000.0).toString())
                         }
-                        "set" -> if (!tab.incognito) {
+                        "set" -> if (Prefs.resume && !tab.incognito) {
                             ResumeStore.set(k, (d.optDouble("pos") * 1000).toLong(), (d.optDouble("dur") * 1000).toLong(), d.optString("title"))
                         }
-                        "clear" -> ResumeStore.clear(k)
+                        "clear" -> if (Prefs.resume) ResumeStore.clear(k)
                     }
                 }
             } catch (_: Exception) {
@@ -1274,6 +1275,34 @@ class MainActivity : AppCompatActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
         }
         checkOrientation(0)
+    }
+
+    private var lastTap = 0L
+
+    /**
+     * Sends a real touch (trusted by the website) to the visible page at a fractional position.
+     * Used when a site ignores the script's synthetic click on its ad "Skip" button.
+     */
+    private fun nativeTap(tab: Tab, fx: Double, fy: Double) {
+        if (tab !== current || !hasWindowFocus() || fx !in 0.0..1.0 || fy !in 0.0..1.0) return
+        val host = Uri.parse(tab.url).host?.lowercase() ?: return
+        if (!SkipRules.allowsNativeTap(host)) return          // never on arbitrary sites
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastTap < 1000) return
+        lastTap = now
+        val target: View = customView ?: tab.webView
+        if (target.width <= 0 || target.height <= 0) return
+        val x = (fx * target.width).toFloat()
+        val y = (fy * target.height).toFloat()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+        target.dispatchTouchEvent(down)
+        down.recycle()
+        handler.postDelayed({
+            val t = android.os.SystemClock.uptimeMillis()
+            val up = MotionEvent.obtain(t - 60, t, MotionEvent.ACTION_UP, x, y, 0)
+            target.dispatchTouchEvent(up)
+            up.recycle()
+        }, 60)
     }
 
     private fun hideCustomView() {

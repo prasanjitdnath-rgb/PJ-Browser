@@ -41,6 +41,10 @@ object SkipRules {
         version++
     }
 
+    /** Real-tap fallback is only allowed on sites that have their own enabled rule (never the "*" catch-all). */
+    fun allowsNativeTap(host: String): Boolean =
+        list().any { it.enabled && it.site != "*" && it.site.isNotBlank() && host.contains(it.site.lowercase()) }
+
     fun reset() {
         Prefs.raw.edit().remove(KEY).apply()
         version++
