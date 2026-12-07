@@ -128,3 +128,8 @@ git push -u origin main
 - Blob/MSE players (e.g. many big streaming sites), DASH (`.mpd`), live streams and **DRM/encrypted streams
   are not downloadable**; HLS with separate audio tracks downloads video only.
 - Only download content you own or have permission to save; respect site terms and copyright.
+
+### YouTube ad master plan
+While a YouTube ad plays the browser mutes it, plays it at 16x (the ad stays visible), clicks **Skip** the instant it appears,
+and lets ads without a Skip button simply finish fast. Only if fast playback stalls does it jump near the end. Sound and speed
+are restored afterwards. Works in the background / locked screen with Background play on.

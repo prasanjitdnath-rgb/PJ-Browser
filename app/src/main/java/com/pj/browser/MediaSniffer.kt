@@ -424,21 +424,29 @@ object Scripts {
         // still on screen after the first try -> the site ignores fake clicks, so send a real tap
         if(tries>=2 && now-lastNative>1200){ lastNative=now; nativeTap(e); }
       };
-      // YouTube: no need to wait for (or find) the Skip button - fast-forward the ad itself to its end
+      // YouTube ad master plan (the ad stays visible, nothing is hidden):
+      //  1 mute  2 play at max speed  3 click "Skip" the moment it appears  4 no Skip button -> just finishes fast
+      //  5 last resort only if fast playback stalls: jump near the end  6 restore sound + speed afterwards
       if(host.indexOf('youtube.')>=0){
-        var adVid=null, adPrev=null;
+        var adVid=null, adPrev=null, adT0=0, adTry=0, adLastJump=0;
         window.__pjAdCheck=function(){
           try{
             var pl=document.querySelector('.html5-video-player.ad-showing,.html5-video-player.ad-interrupting');
             if(pl){
               var v=pl.querySelector('video.html5-main-video')||pl.querySelector('video');
-              if(v&&isFinite(v.duration)&&v.duration>0){
-                if(!adVid){ adVid=v; adPrev={m:v.muted,r:v.playbackRate}; }
-                v.muted=true; v.playbackRate=16;
-                if(v.currentTime<v.duration-0.3) v.currentTime=v.duration-0.1;
+              if(!v) return;
+              var now=Date.now();
+              if(!adVid||adVid!==v){ adVid=v; adPrev={m:v.muted,r:v.playbackRate}; adT0=now; adTry=0; adLastJump=0; }
+              v.muted=true;
+              if(v.playbackRate!==16) v.playbackRate=16;
+              tick();
+              var d=v.duration;
+              if(isFinite(d)&&d>0&&adTry<3&&now-adLastJump>2000&&now-adT0>Math.max(4000,d*100+3000)&&v.currentTime<d-1){
+                adTry++; adLastJump=now; v.currentTime=d-0.3;
               }
             } else if(adVid){
-              adVid.muted=adPrev.m; adVid.playbackRate=adPrev.r||window.__pjRate||1; adVid=null; adPrev=null;
+              var r=adPrev.r; if(!r||r>=8) r=window.__pjRate||1;
+              adVid.muted=adPrev.m; adVid.playbackRate=r; adVid=null; adPrev=null;
             }
           }catch(ex){}
         };
