@@ -424,6 +424,35 @@ object Scripts {
         // still on screen after the first try -> the site ignores fake clicks, so send a real tap
         if(tries>=2 && now-lastNative>1200){ lastNative=now; nativeTap(e); }
       };
+      // YouTube: no need to wait for (or find) the Skip button - fast-forward the ad itself to its end
+      if(host.indexOf('youtube.')>=0){
+        var adVid=null, adPrev=null;
+        window.__pjAdCheck=function(){
+          try{
+            var pl=document.querySelector('.html5-video-player.ad-showing,.html5-video-player.ad-interrupting');
+            if(pl){
+              var v=pl.querySelector('video.html5-main-video')||pl.querySelector('video');
+              if(v&&isFinite(v.duration)&&v.duration>0){
+                if(!adVid){ adVid=v; adPrev={m:v.muted,r:v.playbackRate}; }
+                v.muted=true; v.playbackRate=16;
+                if(v.currentTime<v.duration-0.3) v.currentTime=v.duration-0.1;
+              }
+            } else if(adVid){
+              adVid.muted=adPrev.m; adVid.playbackRate=adPrev.r||window.__pjRate||1; adVid=null; adPrev=null;
+            }
+          }catch(ex){}
+        };
+        setInterval(window.__pjAdCheck,250);
+      }
+      // also react to media events: they keep firing with the screen off / app minimised even if timers get slowed down
+      ['timeupdate','playing','loadedmetadata','durationchange'].forEach(function(n){
+        document.addEventListener(n,function(){
+          try{
+            if(window.__pjAdCheck) window.__pjAdCheck();
+            var t=Date.now(); if(t-(window.__pjLastTick||0)>400){ window.__pjLastTick=t; tick(); }
+          }catch(ex){}
+        },true);
+      });
       setInterval(function(){ try{ tick(); }catch(ex){} },500);
     }catch(e){}
   }
