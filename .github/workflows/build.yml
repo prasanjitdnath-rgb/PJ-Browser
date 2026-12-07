@@ -2,12 +2,21 @@ name: Build PJ Browser APK
 
 on:
   push:
+    branches: [main, master]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -18,7 +27,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -28,18 +36,21 @@ jobs:
             platforms;android-34
             build-tools;34.0.0
 
-      - name: Accept Android licenses
-        run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Make Gradle executable
-        run: chmod +x ./gradlew
+      - name: Verify Gradle wrapper
+        run: |
+          test -f ./gradlew || { echo "gradlew missing - commit the Gradle wrapper"; exit 1; }
+          chmod +x ./gradlew
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: PJ-Browser-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: errora
+          if-no-files-found: error
+          retention-days: 14
