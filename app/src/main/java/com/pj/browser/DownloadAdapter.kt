@@ -87,7 +87,7 @@ class DownloadAdapter(
         }
         return when (t.state) {
             DlState.QUEUED -> "Queued"
-            DlState.RUNNING -> {
+            DlState.RUNNING -> if (t.note != null) "${t.note} ${if (pct >= 0) "$pct%" else ""}".trim() else {
                 val eta = if (t.speedBps > 0 && t.total > 0 && !t.isHls) " \u2022 ETA " + Naming.fmtEta((t.total - t.downloaded) / t.speedBps) else ""
                 val speed = if (t.speedBps > 0) " \u2022 " + Naming.fmtSpeed(t.speedBps) else ""
                 listOf(if (pct >= 0) "$pct%" else "...", size).filter { it.isNotEmpty() }.joinToString(" \u2022 ") + speed + eta

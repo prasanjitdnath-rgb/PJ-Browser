@@ -188,7 +188,8 @@ class PlayerActivity : AppCompatActivity() {
         playerView.player = p
         playerView.useController = false
 
-        val saved = if (Prefs.resume) ResumeStore.get(uri) else null
+        val start = intent.getLongExtra("start", -1L)
+        val saved = if (start >= 0) start else if (Prefs.resume) ResumeStore.get(uri) else null
         if (saved != null && saved > 5_000) {
             p.setMediaItem(MediaItem.fromUri(uri), saved)
             Toast.makeText(this, "Resuming from ${ResumeStore.fmt(saved)}", Toast.LENGTH_SHORT).show()
@@ -575,6 +576,11 @@ class PlayerActivity : AppCompatActivity() {
         if (!Prefs.resume) return
         val dur = p.duration
         if (dur > 60_000) ResumeStore.set(k, p.currentPosition, dur, resumeTitle)
+    }
+
+    override fun finish() {
+        player?.let { setResult(RESULT_OK, android.content.Intent().putExtra("pos", it.currentPosition)) }
+        super.finish()
     }
 
     override fun onStop() {

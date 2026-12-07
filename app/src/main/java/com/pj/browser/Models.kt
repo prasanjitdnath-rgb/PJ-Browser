@@ -23,6 +23,7 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     var thumb: Bitmap? = null
     var scriptHandler: ScriptHandler? = null
     var scriptSig: Int = 0
+    var coreSig: Int = 0
     var keepAlive: Boolean = false
     var paused: Boolean = false
     val media = LinkedHashMap<String, SniffedMedia>()
@@ -42,7 +43,9 @@ data class DownloadTask(
     val error: String? = null,
     val savedUri: String? = null,
     val isHls: Boolean = false,
-    val speedBps: Long = 0
+    val speedBps: Long = 0,
+    val audioOnly: Boolean = false,
+    val note: String? = null
 )
 
 /** Shared single-thread executor for small background jobs (history, favicons). */

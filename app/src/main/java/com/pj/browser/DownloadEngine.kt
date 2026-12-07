@@ -2,6 +2,7 @@ package com.pj.browser
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -90,21 +92,22 @@ object DownloadEngine {
 
     fun enqueue(
         url: String, name: String?, kind: MediaKind,
-        referer: String?, userAgent: String?, cookie: String?
+        referer: String?, userAgent: String?, cookie: String?, audioOnly: Boolean = false
     ): Long {
         synchronized(lock) {
             _tasks.value.firstOrNull {
-                it.url == url && (it.state == DlState.QUEUED || it.state == DlState.RUNNING || it.state == DlState.PAUSED)
+                it.url == url && it.audioOnly == audioOnly && (it.state == DlState.QUEUED || it.state == DlState.RUNNING || it.state == DlState.PAUSED)
             }?.let { return it.id }
         }
-        val hls = url.substringBefore('#').substringBefore('?').lowercase().endsWith(".m3u8")
+        val local = url.startsWith("content:") || url.startsWith("file:")
+        val hls = !local && url.substringBefore('#').substringBefore('?').lowercase().endsWith(".m3u8")
         var fileName = Naming.sanitize(name ?: Naming.fromUrl(url))
         if (hls && !fileName.lowercase().endsWith(".ts") && !fileName.lowercase().endsWith(".mp4")) {
             fileName = fileName.substringBeforeLast('.', fileName) + ".ts"
         }
         val task = DownloadTask(
             id = idGen.incrementAndGet(), url = url, fileName = fileName, kind = kind,
-            referer = referer, userAgent = userAgent, cookie = cookie, isHls = hls
+            referer = referer, userAgent = userAgent, cookie = cookie, isHls = hls, audioOnly = audioOnly
         )
         synchronized(lock) { _tasks.value = _tasks.value + task }
         persist()
@@ -149,7 +152,8 @@ object DownloadEngine {
     }
 
     /** Latest task (any state) for a URL, or null. */
-    fun taskFor(url: String): DownloadTask? = _tasks.value.lastOrNull { it.url == url }
+    fun taskFor(url: String, audioOnly: Boolean = false): DownloadTask? =
+        _tasks.value.lastOrNull { it.url == url && it.audioOnly == audioOnly }
 
     // ---------- internals ----------
 
@@ -160,7 +164,7 @@ object DownloadEngine {
     }
 
     private fun setState(id: Long, state: DlState, error: String? = null) {
-        update(id) { it.copy(state = state, error = error, speedBps = 0) }
+        update(id) { it.copy(state = state, error = error, speedBps = 0, note = null) }
         persist()
     }
 
@@ -205,11 +209,15 @@ object DownloadEngine {
     }
 
     private fun start(id: Long) {
-        update(id) { it.copy(state = DlState.RUNNING, error = null, speedBps = 0) }
+        update(id) { it.copy(state = DlState.RUNNING, error = null, speedBps = 0, note = null) }
         jobs[id] = scope.launch {
             try {
                 val t = get(id) ?: return@launch
-                if (t.isHls) runHls(t) else runHttp(t)
+                when {
+                    t.url.startsWith("content:") || t.url.startsWith("file:") -> runLocalAudio(t)
+                    t.isHls -> runHls(t)
+                    else -> runHttp(t)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -268,7 +276,7 @@ object DownloadEngine {
         val conns = Prefs.connections
         if (pr.rangeOk && pr.total >= MIN_MULTI && conns > 1) runMulti(t, part, pr.total, conns)
         else runSingle(t, part, pr)
-        complete(t.id, part, name, pr.ctype)
+        finish(t.id, part, name, pr.ctype)
     }
 
     private suspend fun runSingle(t: DownloadTask, part: File, pr: Probe) {
@@ -519,7 +527,7 @@ object DownloadEngine {
                 update(t.id) { it.copy(downloaded = done.toLong(), speedBps = ema.toLong()) }
             }
         }
-        complete(t.id, part, name, if (ext == "mp4") "video/mp4" else "video/mp2t")
+        finish(t.id, part, name, if (ext == "mp4") "video/mp4" else "video/mp2t")
     }
 
     private fun resolve(base: String, rel: String): String =
@@ -551,17 +559,71 @@ object DownloadEngine {
         }
     }
 
-    private fun complete(id: Long, part: File, name: String, ctype: String?) {
+    /** Normal finish, or audio extraction / audio-only detection. */
+    private suspend fun finish(id: Long, part: File, name: String, ctype: String?) {
         val t = get(id) ?: return
+        if (t.audioOnly) {
+            extractAndSave(t, part, name)
+            return
+        }
+        if (t.kind == MediaKind.VIDEO && Prefs.autoAudio && AudioTools.isAudioOnly(part)) {
+            // e.g. an .mp4 link that only contains an audio stream: keep it as music (M4A)
+            val ext = name.substringAfterLast('.', "").lowercase()
+            val base = Naming.sanitize(name.substringBeforeLast('.', name))
+            if (ext in setOf("mp4", "m4v", "mov", "3gp", "m4a")) {
+                complete(id, part, "$base.m4a", "audio/mp4", MediaKind.AUDIO, "audio/mp4")
+            } else {
+                update(id) { it.copy(note = "Converting to audio\u2026", total = 100, downloaded = 0, speedBps = 0) }
+                val res = withContext(Dispatchers.IO) {
+                    AudioTools.fromFile(part, File(app.cacheDir, "audio")) { pos, dur -> reportExtract(id, pos, dur) }
+                }
+                part.delete()
+                complete(id, res.file, "$base.${res.ext}", res.mime, MediaKind.AUDIO, res.mime)
+            }
+            return
+        }
+        complete(id, part, name, ctype)
+    }
+
+    private fun reportExtract(id: Long, pos: Long, dur: Long) {
+        if (dur > 0) update(id) { it.copy(downloaded = (pos * 100 / dur).coerceIn(0, 100)) }
+    }
+
+    private suspend fun extractAndSave(t: DownloadTask, src: File, name: String) {
+        update(t.id) { it.copy(note = "Extracting audio\u2026", total = 100, downloaded = 0, speedBps = 0, isHls = false) }
+        val res = withContext(Dispatchers.IO) {
+            AudioTools.fromFile(src, File(app.cacheDir, "audio")) { pos, dur -> reportExtract(t.id, pos, dur) }
+        }
+        src.delete()
+        val base = Naming.sanitize(name.substringBeforeLast('.', name))
+        complete(t.id, res.file, "$base.${res.ext}", res.mime, MediaKind.AUDIO, res.mime)
+    }
+
+    /** Audio extraction from a video that is already on the phone (content:// or file://). */
+    private suspend fun runLocalAudio(t: DownloadTask) {
+        update(t.id) { it.copy(note = "Extracting audio\u2026", total = 100, downloaded = 0, speedBps = 0, isHls = false) }
+        val res = withContext(Dispatchers.IO) {
+            AudioTools.fromUri(app, Uri.parse(t.url), File(app.cacheDir, "audio")) { pos, dur -> reportExtract(t.id, pos, dur) }
+        }
+        val base = Naming.sanitize(t.fileName.substringBeforeLast('.', t.fileName))
+        complete(t.id, res.file, "$base.${res.ext}", res.mime, MediaKind.AUDIO, res.mime)
+    }
+
+    private fun complete(
+        id: Long, part: File, name: String, ctype: String?,
+        kindOverride: MediaKind? = null, mimeOverride: String? = null
+    ) {
+        val t = get(id) ?: return
+        val kind = kindOverride ?: t.kind
         val size = part.length()
-        val mime = Naming.mimeFor(name, ctype, t.kind)
-        val uri = Storage.save(app, part, name, mime, t.kind)
+        val mime = mimeOverride ?: Naming.mimeFor(name, ctype, kind)
+        val uri = Storage.save(app, part, name, mime, kind)
         part.delete()
         metaFile(id).delete()
         update(id) {
             it.copy(
-                state = DlState.DONE, savedUri = uri, fileName = name, total = size, downloaded = size,
-                isHls = false, error = null, speedBps = 0
+                state = DlState.DONE, savedUri = uri, fileName = name, kind = kind, total = size, downloaded = size,
+                isHls = false, error = null, speedBps = 0, note = null
             )
         }
         persist()
@@ -576,7 +638,7 @@ object DownloadEngine {
                 put("id", t.id); put("url", t.url); put("name", t.fileName); put("kind", t.kind.name)
                 put("ref", t.referer ?: ""); put("ua", t.userAgent ?: ""); put("cookie", t.cookie ?: "")
                 put("state", t.state.name); put("total", t.total); put("done", t.downloaded)
-                put("err", t.error ?: ""); put("uri", t.savedUri ?: ""); put("hls", t.isHls)
+                put("err", t.error ?: ""); put("uri", t.savedUri ?: ""); put("hls", t.isHls); put("audio", t.audioOnly)
             })
         }
         app.getSharedPreferences("pj_downloads", Context.MODE_PRIVATE).edit().putString("tasks", arr.toString()).apply()
@@ -600,7 +662,8 @@ object DownloadEngine {
                         cookie = o.optString("cookie").ifEmpty { null },
                         state = state, total = o.optLong("total", -1), downloaded = o.optLong("done", 0),
                         error = o.optString("err").ifEmpty { null },
-                        savedUri = o.optString("uri").ifEmpty { null }, isHls = o.optBoolean("hls", false)
+                        savedUri = o.optString("uri").ifEmpty { null }, isHls = o.optBoolean("hls", false),
+                        audioOnly = o.optBoolean("audio", false)
                     )
                 )
             }

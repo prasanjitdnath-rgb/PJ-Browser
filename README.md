@@ -27,6 +27,20 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.5.0
+
+- **Auto orientation in full screen** – a website video that goes full screen rotates to landscape or portrait to match the video's
+  own aspect ratio (shorts stay portrait); back to normal when you leave full screen.
+- **PJ Player replaces the website player** – when a website video goes full screen and its source is a direct MP4 / WebM / HLS
+  file, PJ Browser opens it in the built-in player (same position, speed gestures, subtitles...); closing the player returns the
+  page's video to where you stopped. Protected streams (blob / MSE, e.g. YouTube) keep the site's own player. Menu ->
+  *Open video in PJ Player*, and Settings -> *Play website videos in PJ Player*.
+- **Video to audio** – new music-note button on every video row extracts the audio track instantly and lossless (MP3 stays MP3,
+  AAC becomes .m4a, Opus/Vorbis become .webm audio) into Music / PJ Browser, with live progress; also available from a finished
+  download (long-press -> Extract audio). Videos that only contain sound (an "MP4" with just audio) are saved as music automatically.
+- **Auto-skip ads** – taps "Skip" buttons for you (YouTube, Dailymotion, "Skip ad" everywhere). Add your own sites with a simple form
+  (website + button text, optional CSS selector): Settings -> *Auto-skip rules* or Menu -> *Add auto-skip rule for this site*.
+
 ## What's new in 1.4.0
 
 - **Background play across tabs** – with *Background play* on, a tab that is playing keeps running (hidden) when you switch to another

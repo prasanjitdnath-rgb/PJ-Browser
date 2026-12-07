@@ -1,5 +1,7 @@
 package com.pj.browser
 
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.view.LayoutInflater
 import android.view.View
@@ -12,16 +14,18 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 
 /**
- * Media rows with live download state: Download -> (progress + speed, Pause) -> Resume ->
- * Done (green check) + Play/View.
+ * Media rows with live state. Video button: Download -> progress + speed + Pause -> Resume -> Done.
+ * Audio button (video rows): extract the audio track (M4A / MP3) with its own live state.
  */
 class MediaAdapter(
     private var items: List<SniffedMedia>,
     private val onPlay: (SniffedMedia, DownloadTask?) -> Unit,
-    private val onAction: (SniffedMedia, DownloadTask?) -> Unit
+    private val onAction: (SniffedMedia, DownloadTask?) -> Unit,
+    private val onAudio: (SniffedMedia, DownloadTask?) -> Unit
 ) : RecyclerView.Adapter<MediaAdapter.VH>() {
 
     private var tasks: Map<String, DownloadTask> = emptyMap()
+    private var audioTasks: Map<String, DownloadTask> = emptyMap()
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val thumb: ImageView = v.findViewById(R.id.thumb)
@@ -32,6 +36,7 @@ class MediaAdapter(
         val host: TextView = v.findViewById(R.id.hostText)
         val progress: ProgressBar = v.findViewById(R.id.dlProgress)
         val play: ImageButton = v.findViewById(R.id.btnPlay)
+        val audio: ImageButton = v.findViewById(R.id.btnAudio)
         val dl: ImageButton = v.findViewById(R.id.btnDownload)
     }
 
@@ -41,7 +46,8 @@ class MediaAdapter(
     }
 
     fun submitTasks(list: List<DownloadTask>) {
-        tasks = list.associateBy { it.url }
+        tasks = list.filter { !it.audioOnly }.associateBy { it.url }
+        audioTasks = list.filter { it.audioOnly }.associateBy { it.url }
         if (itemCount > 0) notifyItemRangeChanged(0, itemCount, "state")
     }
 
@@ -77,27 +83,34 @@ class MediaAdapter(
         bindState(h, m)
     }
 
-    private fun bindState(h: VH, m: SniffedMedia) {
-        val t = tasks[m.url]
-        val info = MediaInfo.cached(m.url)
-        val state = t?.state
+    private fun isActive(t: DownloadTask?) =
+        t != null && (t.state == DlState.RUNNING || t.state == DlState.QUEUED || t.state == DlState.PAUSED)
 
-        // size / progress text
+    private fun bindState(h: VH, m: SniffedMedia) {
+        val vt = tasks[m.url]
+        val at = audioTasks[m.url]
+        val driver = if (isActive(vt)) vt else if (isActive(at)) at else (vt ?: at)
+        val info = MediaInfo.cached(m.url)
+        val state = driver?.state
+
         h.size.text = when (state) {
             DlState.RUNNING -> {
-                val k = t!!
+                val k = driver!!
                 val pct = if (k.total > 0) " \u2022 ${(k.downloaded * 100 / k.total).toInt()}%" else ""
-                val sz = when {
-                    k.isHls -> ""
-                    k.total > 0 -> "${Naming.fmtBytes(k.downloaded)} / ${Naming.fmtBytes(k.total)}"
-                    else -> Naming.fmtBytes(k.downloaded)
+                if (k.note != null) k.note + pct
+                else {
+                    val sz = when {
+                        k.isHls -> ""
+                        k.total > 0 -> "${Naming.fmtBytes(k.downloaded)} / ${Naming.fmtBytes(k.total)}"
+                        else -> Naming.fmtBytes(k.downloaded)
+                    }
+                    val speed = if (k.speedBps > 0) "  \u2022  " + Naming.fmtSpeed(k.speedBps) else ""
+                    (if (sz.isEmpty()) "Downloading" else sz) + pct + speed
                 }
-                val speed = if (k.speedBps > 0) "  \u2022  " + Naming.fmtSpeed(k.speedBps) else ""
-                (if (sz.isEmpty()) "Downloading" else sz) + pct + speed
             }
             DlState.QUEUED -> "Waiting\u2026"
-            DlState.PAUSED -> "Paused" + if (t!!.total > 0) " \u2022 ${(t.downloaded * 100 / t.total).toInt()}%" else ""
-            DlState.DONE -> "Saved \u2022 ${Naming.fmtBytes(t!!.total.coerceAtLeast(0))}"
+            DlState.PAUSED -> "Paused" + if (driver!!.total > 0) " \u2022 ${(driver.downloaded * 100 / driver.total).toInt()}%" else ""
+            DlState.DONE -> (if (driver!!.audioOnly) "Audio saved" else "Saved") + " \u2022 ${Naming.fmtBytes(driver.total.coerceAtLeast(0))}"
             DlState.FAILED -> "Failed \u2022 tap \u21BB to retry"
             else -> when {
                 info == null -> "Checking size\u2026"
@@ -109,30 +122,44 @@ class MediaAdapter(
             }
         }
 
-        // progress bar
-        val active = state == DlState.RUNNING || state == DlState.QUEUED || state == DlState.PAUSED
+        val active = isActive(driver)
         h.progress.visibility = if (active) View.VISIBLE else View.GONE
         if (active) {
-            if (t != null && t.total > 0) {
+            if (driver!!.total > 0) {
                 h.progress.isIndeterminate = false
-                h.progress.progress = (t.downloaded * 100 / t.total).toInt().coerceIn(0, 100)
+                h.progress.progress = (driver.downloaded * 100 / driver.total).toInt().coerceIn(0, 100)
             } else {
-                h.progress.isIndeterminate = state == DlState.RUNNING
+                h.progress.isIndeterminate = driver.state == DlState.RUNNING
             }
         }
 
-        // buttons
-        when (state) {
+        // video download button
+        when (vt?.state) {
             DlState.RUNNING, DlState.QUEUED -> { h.dl.setBackgroundResource(R.drawable.bg_circle_blue); h.dl.setImageResource(R.drawable.ic_pause); h.dl.contentDescription = "Pause" }
             DlState.PAUSED -> { h.dl.setBackgroundResource(R.drawable.bg_circle_blue); h.dl.setImageResource(R.drawable.ic_play); h.dl.contentDescription = "Resume" }
             DlState.FAILED -> { h.dl.setBackgroundResource(R.drawable.bg_circle_blue); h.dl.setImageResource(R.drawable.ic_refresh); h.dl.contentDescription = "Retry" }
             DlState.DONE -> { h.dl.setBackgroundResource(R.drawable.bg_circle_green); h.dl.setImageResource(R.drawable.ic_check_circle); h.dl.contentDescription = "Done" }
             else -> { h.dl.setBackgroundResource(R.drawable.bg_circle_blue); h.dl.setImageResource(R.drawable.ic_download); h.dl.contentDescription = "Download" }
         }
+
+        // audio-only button (video rows only)
+        h.audio.visibility = if (m.kind == MediaKind.VIDEO) View.VISIBLE else View.GONE
+        val blue = ColorStateList.valueOf(0xFF1E9BE0.toInt())
+        val green = ColorStateList.valueOf(0xFF2E9E5B.toInt())
+        when (at?.state) {
+            DlState.RUNNING, DlState.QUEUED -> { h.audio.setImageResource(R.drawable.ic_pause); h.audio.imageTintList = blue; h.audio.contentDescription = "Pause audio" }
+            DlState.PAUSED -> { h.audio.setImageResource(R.drawable.ic_play); h.audio.imageTintList = blue; h.audio.contentDescription = "Resume audio" }
+            DlState.FAILED -> { h.audio.setImageResource(R.drawable.ic_refresh); h.audio.imageTintList = blue; h.audio.contentDescription = "Retry audio" }
+            DlState.DONE -> { h.audio.setImageResource(R.drawable.ic_check_circle); h.audio.imageTintList = green; h.audio.contentDescription = "Audio saved" }
+            else -> { h.audio.setImageResource(R.drawable.ic_music); h.audio.imageTintList = blue; h.audio.contentDescription = "Save audio only (M4A / MP3)" }
+        }
+
+        val playTask = if (vt?.state == DlState.DONE) vt else if (at?.state == DlState.DONE) at else null
         h.play.setImageResource(if (m.kind == MediaKind.IMAGE) R.drawable.ic_visibility else R.drawable.ic_play)
-        h.play.contentDescription = if (state == DlState.DONE) (if (m.kind == MediaKind.IMAGE) "View" else "Play") else "Preview"
-        h.play.setOnClickListener { onPlay(m, t) }
-        h.dl.setOnClickListener { onAction(m, t) }
+        h.play.contentDescription = if (playTask != null) (if (m.kind == MediaKind.IMAGE) "View" else "Play") else "Preview"
+        h.play.setOnClickListener { onPlay(m, playTask) }
+        h.dl.setOnClickListener { onAction(m, vt) }
+        h.audio.setOnClickListener { onAudio(m, at) }
     }
 
     private fun formatLabel(m: SniffedMedia): String {

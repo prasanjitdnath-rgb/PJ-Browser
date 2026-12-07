@@ -92,17 +92,24 @@ class DownloadsActivity : AppCompatActivity() {
     }
 
     private fun showOptions(t: DownloadTask) {
-        val options = arrayOf("Remove from list", "Delete file too", "Copy link")
-        AlertDialog.Builder(this).setTitle(t.fileName).setItems(options) { _, i ->
-            when (i) {
-                0 -> DownloadEngine.remove(t.id, false)
-                1 -> DownloadEngine.remove(t.id, true)
-                2 -> {
-                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-                        .setPrimaryClip(ClipData.newPlainText("link", t.url))
-                    Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
-                }
+        val labels = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        labels.add("Remove from list"); actions.add { DownloadEngine.remove(t.id, false) }
+        labels.add("Delete file too"); actions.add { DownloadEngine.remove(t.id, true) }
+        if (t.state == DlState.DONE && t.kind == MediaKind.VIDEO && t.savedUri != null) {
+            labels.add("Extract audio (M4A / MP3)")
+            actions.add {
+                DownloadEngine.enqueue(t.savedUri, t.fileName, MediaKind.AUDIO, null, null, null, audioOnly = true)
+                Toast.makeText(this, "Extracting audio\u2026", Toast.LENGTH_SHORT).show()
             }
-        }.show()
+        }
+        labels.add("Copy link")
+        actions.add {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", t.url))
+            Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+        }
+        AlertDialog.Builder(this).setTitle(t.fileName)
+            .setItems(labels.toTypedArray()) { _, i -> actions[i]() }
+            .show()
     }
 }

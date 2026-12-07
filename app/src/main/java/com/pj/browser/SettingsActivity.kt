@@ -73,6 +73,11 @@ class SettingsActivity : AppCompatActivity() {
                 true
             }
 
+            findPreference<Preference>("skip_rules")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), SkipRulesActivity::class.java))
+                true
+            }
+
             findPreference<Preference>("reset_shortcuts")?.setOnPreferenceClickListener {
                 ShortcutStore.reset(requireContext())
                 Toast.makeText(requireContext(), "Home shortcuts restored", Toast.LENGTH_SHORT).show()

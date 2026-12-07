@@ -1,0 +1,55 @@
+package com.pj.browser
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One auto-skip rule: on pages of [site] ("*" = every site) click the button with [text] or matching [selector]. */
+data class SkipRule(val site: String, val text: String, val selector: String, val enabled: Boolean = true)
+
+object SkipRules {
+    @Volatile var version = 0
+        private set
+
+    private const val KEY = "skip_rules_json"
+
+    private val defaults = listOf(
+        SkipRule(
+            "youtube.com", "Skip",
+            ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button"
+        ),
+        SkipRule("dailymotion.com", "Skip", ""),
+        SkipRule("*", "Skip ad", "")
+    )
+
+    fun list(): List<SkipRule> {
+        val raw = Prefs.raw.getString(KEY, null) ?: return defaults
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                SkipRule(o.optString("s"), o.optString("t"), o.optString("q"), o.optBoolean("e", true))
+            }
+        } catch (_: Exception) {
+            defaults
+        }
+    }
+
+    fun save(rules: List<SkipRule>) {
+        val arr = JSONArray()
+        rules.forEach { arr.put(JSONObject().put("s", it.site).put("t", it.text).put("q", it.selector).put("e", it.enabled)) }
+        Prefs.raw.edit().putString(KEY, arr.toString()).apply()
+        version++
+    }
+
+    fun reset() {
+        Prefs.raw.edit().remove(KEY).apply()
+        version++
+    }
+
+    /** JSON handed to the page script: [{site,text,sel,on}, ...] */
+    fun toJson(): String {
+        val arr = JSONArray()
+        list().forEach { arr.put(JSONObject().put("site", it.site).put("text", it.text).put("sel", it.selector).put("on", it.enabled)) }
+        return arr.toString()
+    }
+}

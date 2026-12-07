@@ -120,6 +120,11 @@ class MainActivity : AppCompatActivity() {
                 else -> current?.webView?.loadUrl(url)
             }
         }
+    private val playerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            val pos = r.data?.getLongExtra("pos", -1L) ?: -1L
+            if (pos > 0) current?.webView?.evaluateJavascript(Scripts.seek(pos / 1000.0), null)
+        }
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -565,11 +570,18 @@ class MainActivity : AppCompatActivity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             val src = Scripts.init()
             val sig = src.hashCode()
+            val core = Scripts.init(false).hashCode()
             if (tab.scriptHandler == null || tab.scriptSig != sig) {
-                changed = tab.scriptHandler != null
+                val existed = tab.scriptHandler != null
+                changed = existed && tab.coreSig != core
                 tab.scriptHandler?.remove()
                 tab.scriptHandler = WebViewCompat.addDocumentStartJavaScript(tab.webView, src, setOf("*"))
                 tab.scriptSig = sig
+                tab.coreSig = core
+                // only the auto-skip rules changed: update the page that is already open, no reload
+                if (existed && !changed && tab.url.startsWith("http")) {
+                    tab.webView.evaluateJavascript("window.__pjSkipRules=" + SkipRules.toJson(), null)
+                }
             }
         }
         return changed
@@ -834,6 +846,7 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+        row(R.drawable.ic_play, "Open video in PJ Player") { openVideoInPjPlayer(tab) }
         row(R.drawable.ic_speed, "Video speed") { showSpeedDialog() }
         row(R.drawable.ic_desktop, "Desktop site", tab.desktop) {
             tab.desktop = !tab.desktop
@@ -851,6 +864,14 @@ class MainActivity : AppCompatActivity() {
             tab.webView.reload()
         }
         divider()
+        row(R.drawable.ic_add_box, "Add auto-skip rule for this site") {
+            val host = (Uri.parse(tab.url).host ?: "").removePrefix("www.")
+            SkipRulesActivity.showDialog(this, null, host) { r ->
+                SkipRules.save(SkipRules.list() + r)
+                tabs.forEach { applyTabSettings(it) }
+                Toast.makeText(this, "Rule added", Toast.LENGTH_SHORT).show()
+            }
+        }
         row(R.drawable.ic_settings, "Browser Settings") { startInternal(Intent(this, SettingsActivity::class.java)) }
 
         popup.showAsDropDown(anchor, 0, 0, Gravity.END)
@@ -1044,7 +1065,7 @@ class MainActivity : AppCompatActivity() {
         fun openSaved(m: SniffedMedia, task: DownloadTask) {
             startInternal(
                 Intent(this, PlayerActivity::class.java)
-                    .putExtra("uri", task.savedUri).putExtra("kind", m.kind.name).putExtra("title", task.fileName)
+                    .putExtra("uri", task.savedUri).putExtra("kind", task.kind.name).putExtra("title", task.fileName)
             )
         }
 
@@ -1067,6 +1088,19 @@ class MainActivity : AppCompatActivity() {
                         if (task!!.savedUri != null) openSaved(m, task)
                     }
                     else -> download(m, tab)
+                }
+            },
+            onAudio = { m, task ->
+                when (task?.state) {
+                    DlState.RUNNING, DlState.QUEUED -> DownloadEngine.pause(task!!.id)
+                    DlState.PAUSED, DlState.FAILED -> DownloadEngine.resume(task!!.id)
+                    DlState.DONE -> {
+                        if (task!!.savedUri != null) openSaved(m, task)
+                    }
+                    else -> {
+                        downloadAudio(m, tab)
+                        Toast.makeText(this, "Extracting audio\u2026 (saved to Music / PJ Browser)", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
@@ -1137,7 +1171,94 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ fullscreen web video
 
+    private class VideoInfo(val src: String, val posMs: Long, val title: String)
+
+    private fun parseVideoInfo(raw: String?): VideoInfo? {
+        return try {
+            val str = JSONTokener(raw ?: "null").nextValue() as? String ?: return null
+            val o = JSONObject(str)
+            VideoInfo(o.optString("src"), (o.optDouble("pos", 0.0) * 1000).toLong(), o.optString("title"))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Direct MP4 / WebM / HLS links can be played by PJ Player; blob: (protected / MSE) streams cannot. */
+    private fun playableByPjPlayer(src: String): Boolean =
+        src.startsWith("http", ignoreCase = true) && !src.substringBefore('?').lowercase().endsWith(".mpd")
+
+    private fun openInPjPlayer(tab: Tab, info: VideoInfo) {
+        tab.webView.evaluateJavascript(Scripts.PAUSE_ALL, null)
+        internalNav = true
+        playerLauncher.launch(
+            Intent(this, PlayerActivity::class.java)
+                .putExtra("uri", info.src).putExtra("kind", MediaKind.VIDEO.name).putExtra("title", info.title)
+                .putExtra("referer", tab.url).putExtra("ua", tab.webView.settings.userAgentString)
+                .putExtra("cookie", CookieManager.getInstance().getCookie(info.src))
+                .putExtra("start", info.posMs)
+        )
+    }
+
+    private fun openVideoInPjPlayer(tab: Tab) {
+        tab.webView.evaluateJavascript(Scripts.VIDEO_SRC) { raw ->
+            val info = parseVideoInfo(raw)
+            if (info != null && playableByPjPlayer(info.src)) openInPjPlayer(tab, info)
+            else Toast.makeText(
+                this, "This page's video uses a protected stream that PJ Player can't open. Try the download button or the site's own player.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun downloadAudio(m: SniffedMedia, tab: Tab?) {
+        DownloadEngine.enqueue(
+            m.url, m.name, MediaKind.AUDIO,
+            referer = tab?.url ?: m.pageUrl,
+            userAgent = tab?.webView?.settings?.userAgentString,
+            cookie = CookieManager.getInstance().getCookie(m.url),
+            audioOnly = true
+        )
+    }
+
     private fun showCustomView(view: View, cb: WebChromeClient.CustomViewCallback) {
+        if (customView != null) {
+            cb.onCustomViewHidden()
+            return
+        }
+        val tab = current
+        if (Prefs.usePjPlayer && tab != null) {
+            // Replace the website's full-screen player with PJ Player when the video is a direct file / HLS stream
+            tab.webView.evaluateJavascript(Scripts.VIDEO_SRC) { raw ->
+                val info = parseVideoInfo(raw)
+                if (info != null && playableByPjPlayer(info.src)) {
+                    cb.onCustomViewHidden()
+                    openInPjPlayer(tab, info)
+                } else {
+                    displayCustomView(view, cb)
+                }
+            }
+        } else {
+            displayCustomView(view, cb)
+        }
+    }
+
+    /** Rotates to landscape or portrait to match the video's aspect ratio. */
+    private fun checkOrientation(tries: Int) {
+        if (customView == null) return
+        current?.webView?.evaluateJavascript(Scripts.VIDEO_SIZE) { r ->
+            val parts = (r ?: "").trim('"').split("x")
+            val w = parts.getOrNull(0)?.toIntOrNull() ?: 0
+            val h = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            if (w > 0 && h > 0) {
+                requestedOrientation = if (w >= h) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            } else if (tries < 12) {
+                handler.postDelayed({ checkOrientation(tries + 1) }, 250)
+            }
+        }
+    }
+
+    private fun displayCustomView(view: View, cb: WebChromeClient.CustomViewCallback) {
         if (customView != null) {
             cb.onCustomViewHidden()
             return
@@ -1152,6 +1273,7 @@ class MainActivity : AppCompatActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
+        checkOrientation(0)
     }
 
     private fun hideCustomView() {
@@ -1162,6 +1284,7 @@ class MainActivity : AppCompatActivity() {
         customViewCallback?.onCustomViewHidden()
         customView = null
         customViewCallback = null
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         applyFullscreen()
     }
 }
