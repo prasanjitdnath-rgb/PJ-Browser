@@ -67,6 +67,14 @@ object Prefs {
     val usePjPlayer: Boolean get() = bool("use_pj_player", true)
     val autoAudio: Boolean get() = bool("auto_audio", true)
     val autoSkip: Boolean get() = bool("auto_skip", true)
+
+    // live dubbing (built-in player)
+    val dubUrl: String get() = str("dub_api_url", "https://api.groq.com/openai/v1").trim().trimEnd('/')
+    val dubKey: String get() = str("dub_api_key", "").trim()
+    val dubSttModel: String get() = str("dub_stt_model", "whisper-large-v3-turbo").trim()
+    val dubTranslate: String get() = str("dub_translate", "mlkit")
+    val dubChatModel: String get() = str("dub_chat_model", "llama-3.3-70b-versatile").trim()
+    val dubDuck: Float get() = (str("dub_duck", "20").toIntOrNull() ?: 20).coerceIn(0, 100) / 100f
     val resume: Boolean get() = bool("resume_playback", true)
     val holdEnabled: Boolean get() = bool("hold_speed_enabled", true)
     val holdSpeed: Float get() = str("hold_speed", "3").toFloatOrNull() ?: 3f

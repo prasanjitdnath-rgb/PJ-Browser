@@ -22,6 +22,28 @@
   .grid .ltr{font-style:normal;font-weight:700;font-size:22px}
   .grid a{min-width:0;text-align:center;word-break:break-word}
   footer{margin:auto 0 18px;padding-top:30px;font-size:12px;opacity:.6}
+
+  /* motion */
+  body{background-size:200% 200%;animation:bgshift 18s ease-in-out infinite alternate}
+  img{animation:logoIn .8s cubic-bezier(.3,1.4,.5,1) both,float 4s ease-in-out 1s infinite}
+  h1{animation:rise .6s ease both .15s}
+  p.tag{animation:rise .6s ease both .25s}
+  form{animation:rise .6s ease both .35s}
+  input{transition:box-shadow .25s ease,transform .25s ease}
+  input:focus{box-shadow:0 0 0 4px rgba(120,190,255,.45);transform:scale(1.02)}
+  .grid a{opacity:0;animation:tileIn .5s cubic-bezier(.2,.9,.3,1.2) both;transition:transform .18s ease}
+  .grid a:active{transform:scale(.9)}
+  .grid a:nth-child(1){animation-delay:.45s}.grid a:nth-child(2){animation-delay:.51s}.grid a:nth-child(3){animation-delay:.57s}
+  .grid a:nth-child(4){animation-delay:.63s}.grid a:nth-child(5){animation-delay:.69s}.grid a:nth-child(6){animation-delay:.75s}
+  .grid a:nth-child(7){animation-delay:.81s}.grid a:nth-child(8){animation-delay:.87s}.grid a:nth-child(n+9){animation-delay:.95s}
+  footer{animation:fadeIn 1s ease both 1.1s}
+  @keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+  @keyframes tileIn{from{opacity:0;transform:translateY(18px) scale(.8)}to{opacity:1;transform:none}}
+  @keyframes logoIn{from{opacity:0;transform:scale(.5) rotate(-8deg)}to{opacity:1;transform:none}}
+  @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+  @keyframes bgshift{from{background-position:0% 0%}to{background-position:100% 100%}}
+  @keyframes fadeIn{from{opacity:0}to{opacity:.6}}
+  @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;animation-delay:0s!important}}
 </style>
 </head>
 <body>

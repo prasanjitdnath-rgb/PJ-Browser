@@ -171,6 +171,41 @@
             app:title="Download location" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Live dubbing (built-in player)">
+        <EditTextPreference
+            app:defaultValue="https://api.groq.com/openai/v1"
+            app:key="dub_api_url"
+            app:summary="Any Whisper-compatible service. Groq (default) or OpenAI: https://api.openai.com/v1. Audio pieces are sent to this service while dubbing is on."
+            app:title="Speech API address" />
+        <EditTextPreference
+            app:key="dub_api_key"
+            app:title="Speech API key" />
+        <EditTextPreference
+            app:defaultValue="whisper-large-v3-turbo"
+            app:key="dub_stt_model"
+            app:title="Speech model"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:defaultValue="mlkit"
+            app:entries="@array/dub_translate_names"
+            app:entryValues="@array/dub_translate_values"
+            app:key="dub_translate"
+            app:title="Translation"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:defaultValue="llama-3.3-70b-versatile"
+            app:key="dub_chat_model"
+            app:summary="Used for cloud translation, and as a backup if on-device translation fails"
+            app:title="Cloud translation model" />
+        <ListPreference
+            app:defaultValue="20"
+            app:entries="@array/dub_duck_names"
+            app:entryValues="@array/dub_duck_values"
+            app:key="dub_duck"
+            app:title="Original sound while the dub speaks"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Network">
         <SwitchPreferenceCompat
             app:defaultValue="false"

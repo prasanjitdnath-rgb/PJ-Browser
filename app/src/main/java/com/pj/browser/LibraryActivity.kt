@@ -40,6 +40,7 @@ class LibraryActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_library)
+        Anim.pressAll(findViewById(android.R.id.content))
         isHistory = intent.getStringExtra(MODE) != BOOKMARKS
         store = UrlStore(this, if (isHistory) "history" else "bookmarks", if (isHistory) 500 else 500)
 

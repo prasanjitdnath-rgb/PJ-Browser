@@ -73,7 +73,7 @@ class MediaAdapter(
         if (m.kind == MediaKind.IMAGE) {
             h.thumb.visibility = View.VISIBLE
             h.icon.visibility = View.GONE
-            h.thumb.load(m.url) { crossfade(true) }
+            h.thumb.load(m.url) { crossfade(true); placeholder(R.drawable.bg_thumb_ph); error(R.drawable.bg_thumb_ph) }
         } else {
             h.thumb.setImageDrawable(null)
             h.thumb.visibility = View.GONE

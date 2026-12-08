@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="dub_translate_names">
+        <item>On-device (ML Kit, free)</item>
+        <item>Cloud AI (more natural, uses your API)</item>
+    </string-array>
+    <string-array name="dub_translate_values">
+        <item>mlkit</item>
+        <item>cloud</item>
+    </string-array>
+    <string-array name="dub_duck_names">
+        <item>Almost silent (10%)</item>
+        <item>Low (20%)</item>
+        <item>Medium (35%)</item>
+    </string-array>
+    <string-array name="dub_duck_values">
+        <item>10</item>
+        <item>20</item>
+        <item>35</item>
+    </string-array>
+</resources>

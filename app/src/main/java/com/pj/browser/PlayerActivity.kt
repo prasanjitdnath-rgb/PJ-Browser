@@ -60,6 +60,9 @@ import kotlin.math.roundToInt
  */
 class PlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
+    private val dubTap = DubTap()
+    private var dubber: Dubber? = null
+    private lateinit var btnDub: ImageButton
     private val handler = Handler(Looper.getMainLooper())
 
     private var speed = 1f
@@ -137,6 +140,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_player)
+        Anim.pressAll(findViewById(android.R.id.content))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setupFullscreen()
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -180,6 +184,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
         val p = ExoPlayer.Builder(this)
+            .setRenderersFactory(DubRenderersFactory(this, dubTap))
             .setMediaSourceFactory(factory)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -198,8 +203,15 @@ class PlayerActivity : AppCompatActivity() {
         }
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) dubber?.flush()
                 btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                 if (isPlaying) scheduleHide() else { handler.removeCallbacks(hideControls); if (!locked) setControls(true) }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) dubber?.flush()
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -251,6 +263,8 @@ class PlayerActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ controls
 
     private fun setupControls() {
+        btnDub = findViewById(R.id.btnDub)
+        btnDub.setOnClickListener { onDubClick(it); scheduleHide() }
         btnPlay.setOnClickListener { togglePlay() }
         findViewById<View>(R.id.btnRew).setOnClickListener { skip(-10_000) }
         findViewById<View>(R.id.btnFwd).setOnClickListener { skip(10_000) }
@@ -357,7 +371,17 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun setControls(on: Boolean) {
         controlsOn = on
-        controlsRoot.visibility = if (on && !locked && !inPip) View.VISIBLE else View.GONE
+        val show = on && !locked && !inPip
+        controlsRoot.animate().cancel()
+        if (show) {
+            if (controlsRoot.visibility != View.VISIBLE) { controlsRoot.alpha = 0f; controlsRoot.visibility = View.VISIBLE }
+            controlsRoot.animate().alpha(1f).setDuration(180).start()
+        } else if (inPip || controlsRoot.visibility != View.VISIBLE) {
+            controlsRoot.alpha = 1f
+            controlsRoot.visibility = View.GONE
+        } else {
+            controlsRoot.animate().alpha(0f).setDuration(160).withEndAction { controlsRoot.visibility = View.GONE; controlsRoot.alpha = 1f }.start()
+        }
     }
 
     private fun scheduleHide() {
@@ -375,6 +399,59 @@ class PlayerActivity : AppCompatActivity() {
             tvPos.text = ResumeStore.fmt(p.currentPosition)
             tvDur.text = ResumeStore.fmt(dur)
         }
+    }
+
+    // ------------------------------------------------------------------ live dubbing
+
+    private fun onDubClick(v: View) {
+        if (Prefs.dubKey.isBlank()) {
+            AlertDialog.Builder(this)
+                .setTitle("Set up live dubbing")
+                .setMessage(
+                    "Live dubbing turns the speech in this video into Hindi or Bengali while it plays.\n\n" +
+                        "It needs a speech-to-text API key (Groq or OpenAI style). Short pieces of the video's audio are sent to " +
+                        "that service while dubbing is on. Add the key in Settings > Live dubbing."
+                )
+                .setPositiveButton("Open settings") { _, _ -> startActivity(android.content.Intent(this, SettingsActivity::class.java)) }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        val pm = PopupMenu(this, v)
+        pm.menu.add(0, 1, 1, "Dub to Hindi")
+        pm.menu.add(0, 2, 2, "Dub to Bengali")
+        if (dubber != null) pm.menu.add(0, 3, 3, "Turn dubbing off")
+        pm.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> startDub("hi")
+                2 -> startDub("bn")
+                else -> stopDub()
+            }
+            true
+        }
+        pm.show()
+    }
+
+    private fun startDub(lang: String) {
+        dubber?.release()
+        val d = Dubber(
+            applicationContext, dubTap,
+            { vol -> player?.volume = vol },
+            { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() },
+            lang
+        )
+        dubber = d
+        d.start()
+        btnDub.imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.pj_blue))
+        fx(if (lang == "bn") "Dubbing to Bengali - first voice in a few seconds" else "Dubbing to Hindi - first voice in a few seconds")
+    }
+
+    private fun stopDub() {
+        dubber?.release()
+        dubber = null
+        player?.volume = 1f
+        btnDub.imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+        fx("Dubbing off")
     }
 
     private fun fx(text: String) {
@@ -590,6 +667,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        dubber?.release()
+        dubber = null
         saveProgress()
         handler.removeCallbacksAndMessages(null)
         player?.release()

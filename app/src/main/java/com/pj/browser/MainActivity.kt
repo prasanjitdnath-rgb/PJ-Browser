@@ -132,6 +132,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        Anim.pressAll(findViewById(android.R.id.content))
 
         container = findViewById(R.id.webContainer)
         mainUi = findViewById(R.id.mainUi)
@@ -220,7 +221,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     tabSwitcher.visibility == View.VISIBLE -> closeTabSwitcher()
                     customView != null -> hideCustomView()
-                    tab != null && tab.webView.canGoBack() -> goBackFast(tab)
+                    tab != null && tab.webView.canGoBack() -> smartBack(tab)
                     tabs.size > 1 && tab != null -> closeTab(tab)
                     else -> finish()
                 }
@@ -295,6 +296,7 @@ class MainActivity : AppCompatActivity() {
     private fun isHomeUrl(u: String) = u == HOME || u.startsWith("data:text/html")
 
     private fun loadUrlOrHome(wv: WebView, url: String) {
+        tabs.firstOrNull { it.webView === wv }?.gesture?.add(stripHash(url))
         if (url == HOME) wv.loadDataWithBaseURL(HOME, HomePage.render(this), "text/html", "utf-8", HOME)
         else wv.loadUrl(url)
     }
@@ -377,8 +379,17 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ tabs
 
+    /** Default mobile user agent without the "; wv" / "Version/x" WebView markers, so sites treat it like Chrome. */
+    private val chromeUa: String? by lazy {
+        try {
+            WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace(Regex("Version/\\d+(\\.\\d+)? "), "").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createTab(url: String, incognito: Boolean = false): Tab {
+    private fun createTab(url: String, incognito: Boolean = false, popup: android.os.Message? = null, opener: Tab? = null): Tab {
         val wv = PJWebView(this)
         val tab = Tab(wv, incognito)
         wv.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -395,10 +406,17 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = if (incognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+            setSupportMultipleWindows(true)   // sign-in pop-ups (Google, Facebook...) need a real window.opener
         }
         if (Prefs.desktopDefault) {
             tab.desktop = true
             wv.settings.userAgentString = DESKTOP_UA
+        } else {
+            chromeUa?.let { wv.settings.userAgentString = it }
+        }
+        // do not tell websites this is an embedded WebView (Google blocks sign-in from those)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            try { WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) } catch (_: Exception) {}
         }
         applyTabSettings(tab)
 
@@ -442,10 +460,19 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val u = request.url
                 when (u.scheme) {
-                    null, "http", "https", "file", "about", "data", "blob" -> return false
+                    null, "http", "https", "file", "about", "data", "blob" -> {
+                        if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) tab.gesture.add(stripHash(u.toString()))
+                        return false
+                    }
                     "pj" -> {
                         if (u.host == "search") view.loadUrl(Prefs.searchUrl(u.getQueryParameter("q") ?: ""))
                         if (u.host == "addshortcut") showShortcutDialog(null)
+                        if (u.host == "retry") {
+                            val target = u.getQueryParameter("u")
+                            if (!target.isNullOrBlank()) { tab.gesture.add(stripHash(target)); view.loadUrl(target) }
+                        }
+                        if (u.host == "back") { if (view.canGoBack()) smartBack(tab) else loadUrlOrHome(view, Prefs.home) }
+                        if (u.host == "home") loadUrlOrHome(view, Prefs.home)
                         return true
                     }
                 }
@@ -466,6 +493,11 @@ class MainActivity : AppCompatActivity() {
                     return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(HomePage.render(this@MainActivity).toByteArray()))
                 }
                 val host = request.url.host ?: ""
+                if (host == "accounts.google.com" && !tab.gsiCookies && !tab.incognito) {
+                    // Google sign-in (One Tap / "Sign in with Google") needs third-party cookies to finish
+                    tab.gsiCookies = true
+                    view.post { CookieManager.getInstance().setAcceptThirdPartyCookies(view, true) }
+                }
                 if (AdBlocker.enabled && AdBlocker.isBlocked(host)) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
@@ -493,6 +525,15 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 tab.url = url
                 tab.loading = false
+                if (url.startsWith("https://accounts.google.com/gsi/transform") && tab.opener == null) {
+                    // this helper page only works inside a sign-in pop-up; if it ended up alone, don't leave the user stranded
+                    handler.postDelayed({
+                        if (tabs.contains(tab) && (tab.webView.url ?: "").startsWith("https://accounts.google.com/gsi/transform")) {
+                            Toast.makeText(this@MainActivity, "Google sign-in could not finish here - going back, please try again", Toast.LENGTH_LONG).show()
+                            forceBack(tab)
+                        }
+                    }, 4000)
+                }
                 view.settings.blockNetworkImage = false
                 if (!tab.incognito) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
                 tab.title = view.title?.takeIf { it.isNotBlank() } ?: url
@@ -508,10 +549,15 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame) return
-                val html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>" +
-                    "<body style='font-family:sans-serif;text-align:center;margin-top:20vh;color:#555'>" +
-                    "<h2>Can\u2019t reach this page</h2><p>${android.text.TextUtils.htmlEncode(error.description.toString())}</p></body></html>"
-                view.loadDataWithBaseURL(request.url.toString(), html, "text/html", "utf-8", request.url.toString())
+                val d = error.description?.toString() ?: ""
+                if (error.errorCode == WebViewClient.ERROR_UNKNOWN && d.contains("ERR_ABORTED")) return // user left the page / a download started
+                showErrorPage(view, request.url.toString(), error.errorCode, d)
+            }
+
+            override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                handler.cancel()
+                val failing = error.url ?: view.url ?: return
+                if (failing == (view.originalUrl ?: view.url)) showErrorPage(view, failing, WebViewClient.ERROR_FAILED_SSL_HANDSHAKE, "")
             }
         }
 
@@ -529,6 +575,16 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (!title.isNullOrBlank()) tab.title = title
+            }
+
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
+                if (!isUserGesture) return false   // pop-ups the page opens on its own are blocked
+                createTab("", tab.incognito, resultMsg, tab)
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView) {
+                tabs.firstOrNull { it.webView === window }?.let { closeTab(it) }
             }
 
             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) = showCustomView(view, callback)
@@ -550,8 +606,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         tabs.add(tab)
+        tab.opener = opener
         switchTo(tab)
-        loadUrlOrHome(wv, url)
+        if (popup != null) {
+            (popup.obj as android.webkit.WebView.WebViewTransport).webView = wv
+            popup.sendToTarget()
+        } else {
+            if (url.startsWith("http")) tab.gesture.add(stripHash(url))
+            loadUrlOrHome(wv, url)
+        }
         return tab
     }
 
@@ -643,14 +706,75 @@ class MainActivity : AppCompatActivity() {
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
         tab.scriptHandler?.remove()
         tab.webView.destroy()
+        tabs.forEach { if (it.opener === tab) it.opener = null }
+        val back = tab.opener?.takeIf { tabs.contains(it) }
         if (tabs.isEmpty()) createTab(Prefs.home)
-        else if (wasCurrent) switchTo(tabs[minOf(idx, tabs.size - 1)])
+        else if (wasCurrent) switchTo(back ?: tabs[minOf(idx, tabs.size - 1)])
         else updateUi()
     }
 
     private fun goBackFast(tab: Tab) {
         if (Prefs.fastLoad && !tab.incognito) tab.webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
         tab.webView.goBack()
+    }
+
+    private var backAt = 0L
+    private var backFrom = ""
+
+    /**
+     * Normal back, but it notices a "trap": if the user presses Back and ends up on the very same page again
+     * (ad pages that push fake history or redirect forward), the next Back leaves the stuck page for good.
+     */
+    private fun smartBack(tab: Tab) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val here = tab.webView.url ?: tab.url
+        if (now - backAt < 3500 && here == backFrom) {
+            forceBack(tab)
+            return
+        }
+        backAt = now
+        backFrom = here
+        goBackFast(tab)
+    }
+
+    private fun stripHash(u: String): String = u.substringBefore('#')
+
+    private fun hostOf(u: String?): String = try { Uri.parse(u ?: "").host?.lowercase() ?: "" } catch (_: Exception) { "" }
+
+    /**
+     * Leaves a page that will not let go: skips fake history entries and automatic redirect hops, returns to the last
+     * page the user really opened, closes pop-up/ad tabs, and as a last resort loads the home page.
+     */
+    private fun forceBack(tab: Tab) {
+        val wv = tab.webView
+        val list = wv.copyBackForwardList()
+        val cur = list.currentIndex
+        val curHost = hostOf(list.currentItem?.url ?: wv.url)
+        backAt = 0L
+        var target = -1
+        // 1) step off this site (history spam keeps adding same-site entries)
+        var j = cur - 1
+        while (j >= 0 && hostOf(list.getItemAtIndex(j).url) == curHost) j--
+        if (j >= 0) {
+            // 2) walk back over automatic hops until the page the user really opened
+            var x = j
+            while (x > 0 && !tab.gesture.contains(stripHash(list.getItemAtIndex(x).url ?: ""))) x--
+            // 3) a chain of hops means the page the user opened is itself the redirector: go one further
+            target = if (cur - x >= 2) maxOf(0, x - 1) else x
+        }
+        wv.stopLoading()
+        when {
+            target >= 0 && target != cur -> wv.goBackOrForward(target - cur)
+            tab.opener.let { it != null && tabs.contains(it) } -> closeTab(tab)
+            tabs.size > 1 -> closeTab(tab)
+            else -> loadUrlOrHome(wv, Prefs.home)
+        }
+        Toast.makeText(this, "Left the stuck page", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showErrorPage(view: WebView, url: String, code: Int, desc: String) {
+        val html = ErrorPage.render(this, url, code, desc)
+        view.loadDataWithBaseURL(url, html, "text/html", "utf-8", url)
     }
 
     /** Looks at every running tab (not just the visible one) and reports the one that is playing. */
@@ -695,12 +819,14 @@ class MainActivity : AppCompatActivity() {
         current?.let { captureThumb(it) }
         tabAdapter.notifyDataSetChanged()
         mainUi.visibility = View.INVISIBLE
-        tabSwitcher.visibility = View.VISIBLE
+        Anim.fadeIn(tabSwitcher, 240, 0.94f)
     }
 
     private fun closeTabSwitcher() {
-        tabSwitcher.visibility = View.GONE
+        mainUi.alpha = 0f
         mainUi.visibility = View.VISIBLE
+        mainUi.animate().alpha(1f).setDuration(220).start()
+        Anim.fadeOut(tabSwitcher, 170)
         updateUi()
     }
 
@@ -780,6 +906,7 @@ class MainActivity : AppCompatActivity() {
         val dm = resources.displayMetrics
         val popup = PopupWindow(view, dp(292), (dm.heightPixels * 0.80f).toInt(), true)
         popup.elevation = dp(12).toFloat()
+        popup.animationStyle = R.style.PJPopupAnim
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
         fun circle(icon: Int, desc: String, enabled: Boolean = true, tint: Int? = null, action: () -> Unit) {
@@ -790,6 +917,7 @@ class MainActivity : AppCompatActivity() {
                 alpha = if (enabled) 1f else 0.4f
                 if (tint != null) imageTintList = ColorStateList.valueOf(tint)
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(3); marginEnd = dp(3) }
+                Anim.press(this)
                 setOnClickListener { if (enabled) { popup.dismiss(); action() } }
             })
         }
@@ -813,7 +941,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val bookmarked = bookmarks.contains(tab.url)
-        circle(R.drawable.ic_arrow_back, "Back", tab.webView.canGoBack()) { goBackFast(tab) }
+        circle(R.drawable.ic_arrow_back, "Back", tab.webView.canGoBack()) { smartBack(tab) }
         circle(R.drawable.ic_arrow_forward, "Forward", tab.webView.canGoForward()) { tab.webView.goForward() }
         circle(
             if (bookmarked) R.drawable.ic_star else R.drawable.ic_star_border, "Bookmark",
@@ -825,6 +953,7 @@ class MainActivity : AppCompatActivity() {
         circle(R.drawable.ic_download, "Download media") { openMediaSheet() }
         circle(R.drawable.ic_refresh, "Refresh") { tab.webView.reload() }
 
+        row(R.drawable.ic_arrow_back, "Force go back (stuck / ad page)") { forceBack(tab) }
         row(R.drawable.ic_add_box, "New tab") { createTab(Prefs.home) }
         row(R.drawable.ic_incognito, "New private tab") { createTab(Prefs.home, true) }
         divider()
@@ -851,7 +980,7 @@ class MainActivity : AppCompatActivity() {
         row(R.drawable.ic_speed, "Video speed") { showSpeedDialog() }
         row(R.drawable.ic_desktop, "Desktop site", tab.desktop) {
             tab.desktop = !tab.desktop
-            tab.webView.settings.userAgentString = if (tab.desktop) DESKTOP_UA else null
+            tab.webView.settings.userAgentString = if (tab.desktop) DESKTOP_UA else chromeUa
             tab.webView.reload()
         }
         row(R.drawable.ic_fullscreen, "Full screen") { setFullscreenPref(true) }

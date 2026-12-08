@@ -26,6 +26,9 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     var coreSig: Int = 0
     var keepAlive: Boolean = false
     var paused: Boolean = false
+    var opener: Tab? = null                 // set for pop-up windows (e.g. Google sign-in)
+    val gesture = HashSet<String>()         // pages the user opened on purpose (typed / tapped)
+    var gsiCookies: Boolean = false
     val media = LinkedHashMap<String, SniffedMedia>()
 }
 

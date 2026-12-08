@@ -19,6 +19,7 @@ class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
+        Anim.pressAll(findViewById(android.R.id.content))
         setSupportActionBar(findViewById<MaterialToolbar>(R.id.toolbar))
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         title = "Browser Settings"
@@ -33,6 +34,14 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     class SettingsFragment : PreferenceFragmentCompat() {
+        override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
+            super.onViewCreated(view, savedInstanceState)
+            listView?.let {
+                it.layoutAnimation = android.view.animation.AnimationUtils.loadLayoutAnimation(requireContext(), R.anim.layout_rise)
+                it.scheduleLayoutAnimation()
+            }
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.preferences, rootKey)
 
@@ -41,6 +50,13 @@ class SettingsActivity : AppCompatActivity() {
             }
             findPreference<EditTextPreference>("proxy_host")?.setOnBindEditTextListener {
                 it.inputType = InputType.TYPE_TEXT_VARIATION_URI
+            }
+
+            findPreference<EditTextPreference>("dub_api_key")?.apply {
+                setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+                summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
+                    if (pref.text.isNullOrBlank()) "Not set - dubbing needs a key" else "Saved (hidden)"
+                }
             }
 
             findPreference<Preference>("vpn_settings")?.setOnPreferenceClickListener {

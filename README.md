@@ -27,6 +27,13 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.6.0
+- **Animated error page** - a professional, animated "can't reach this page" screen (offline / site not found / timeout / secure-connection problems) with Try again, Go back and Home. It reloads by itself when the internet returns.
+- **Motion everywhere** - screen transitions, dialogs and menus, button press feedback, list entrance animation, tab switcher, player controls and the start page.
+- **New player seek bar** - modern track and a thumb that grows while you drag (replaces the default Android thumb).
+- **Stuck on an ad page?** - Back now notices a trap and leaves it; menu -> *Force go back* jumps to the last page you really opened (or closes the ad tab). Ad pages can no longer stuff fake history entries before you touch the page.
+- **Google sign-in** - real pop-up windows, Chrome-style user agent, no WebView marker header and third-party cookies for accounts.google.com, so "Sign in with Google" can finish.
+
 ## What's new in 1.5.0
 
 - **Auto orientation in full screen** – a website video that goes full screen rotates to landscape or portrait to match the video's

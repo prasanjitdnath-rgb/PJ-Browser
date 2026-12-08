@@ -321,6 +321,17 @@ object Scripts {
       }).observe(document.documentElement,{childList:true,subtree:true});
     }catch(e){}
   }
+  // anti back-trap: pages that stuff fake history entries before the user has touched anything just replace the entry
+  try{
+    if(!window.__pjHist && history.pushState && history.replaceState){
+      window.__pjHist=1;
+      var __ps=history.pushState, __rs=history.replaceState;
+      history.pushState=function(){
+        try{ if(navigator.userActivation && !navigator.userActivation.hasBeenActive) return __rs.apply(history,arguments); }catch(e){}
+        return __ps.apply(history,arguments);
+      };
+    }
+  }catch(e){}
   if(SKIPON){
     try{
       var nrm=function(x){ return (x||'').toLowerCase().replace(/[^\p{L}\p{N} ]/gu,' ').replace(/\s+/g,' ').trim(); };

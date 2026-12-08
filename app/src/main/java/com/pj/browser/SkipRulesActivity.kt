@@ -64,6 +64,7 @@ class SkipRulesActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_skip_rules)
+        Anim.pressAll(findViewById(android.R.id.content))
         setSupportActionBar(findViewById<MaterialToolbar>(R.id.toolbar))
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         title = "Auto-skip rules"

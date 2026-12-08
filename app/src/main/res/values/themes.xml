@@ -5,5 +5,29 @@
         <item name="android:statusBarColor">@color/bar_bg</item>
         <item name="android:navigationBarColor">@color/bar_bg</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowAnimationStyle">@style/PJWindowAnim</item>
+        <item name="alertDialogTheme">@style/PJAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/PJAlertDialog</item>
+    </style>
+
+    <style name="PJWindowAnim" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/pj_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/pj_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/pj_pop_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/pj_pop_exit</item>
+    </style>
+
+    <style name="PJDialogAnim" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/pj_dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/pj_dialog_out</item>
+    </style>
+
+    <style name="PJPopupAnim">
+        <item name="android:windowEnterAnimation">@anim/pj_popup_in</item>
+        <item name="android:windowExitAnimation">@anim/pj_popup_out</item>
+    </style>
+
+    <style name="PJAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:windowAnimationStyle">@style/PJDialogAnim</item>
     </style>
 </resources>

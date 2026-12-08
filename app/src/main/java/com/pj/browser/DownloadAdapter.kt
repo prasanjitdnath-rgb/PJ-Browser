@@ -51,7 +51,7 @@ class DownloadAdapter(
 
         if (t.kind == MediaKind.IMAGE && t.state == DlState.DONE && t.savedUri != null) {
             h.thumb.visibility = View.VISIBLE; h.icon.visibility = View.GONE
-            h.thumb.load(Uri.parse(t.savedUri)) { crossfade(true) }
+            h.thumb.load(Uri.parse(t.savedUri)) { crossfade(true); placeholder(R.drawable.bg_thumb_ph); error(R.drawable.bg_thumb_ph) }
         } else {
             h.thumb.setImageDrawable(null)
             h.thumb.visibility = View.GONE; h.icon.visibility = View.VISIBLE
