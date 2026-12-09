@@ -29,6 +29,9 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     var opener: Tab? = null                 // set for pop-up windows (e.g. Google sign-in)
     val gesture = HashSet<String>()         // pages the user opened on purpose (typed / tapped)
     var gsiCookies: Boolean = false
+    var vinfo: VInfo? = null               // last playing <video> reported by any frame of this tab
+    var pendingCred: PendingCred? = null   // login just typed, waiting to see if it worked
+    var fillShown: String = ""             // page for which the "fill saved login" bar was already shown
     val media = LinkedHashMap<String, SniffedMedia>()
 }
 
@@ -55,3 +58,9 @@ data class DownloadTask(
 object Bg {
     val io: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
 }
+
+/** What a page's playing video looks like (reported by the injected script, from any frame). */
+class VInfo(
+    val src: String, val pos: Double, val w: Int, val h: Int, val live: Boolean,
+    val ref: String, val title: String, val fs: Boolean, val at: Long
+)

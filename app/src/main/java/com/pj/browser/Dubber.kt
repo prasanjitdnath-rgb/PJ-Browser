@@ -44,7 +44,7 @@ class Dubber(
     private class DubError(msg: String) : Exception(msg)
 
     private val main = Handler(Looper.getMainLooper())
-    private val http = OkHttpClient.Builder()
+    private val http = Http.base.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(45, TimeUnit.SECONDS)

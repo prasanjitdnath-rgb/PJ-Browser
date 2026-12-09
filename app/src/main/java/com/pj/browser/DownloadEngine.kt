@@ -72,7 +72,7 @@ object DownloadEngine {
     private val idGen = AtomicLong(System.currentTimeMillis())
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        Http.base.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
             .dns(DnsManager.okDns)
@@ -476,6 +476,64 @@ object DownloadEngine {
 
     // ---------- HLS ----------
 
+    private class HlsKey(val uri: String, val iv: ByteArray?)
+    private class HlsSeg(val url: String, val seq: Long, val dur: Double, val key: HlsKey?)
+    private class HlsPlaylist(val segs: List<HlsSeg>, val ended: Boolean, val map: String?, val target: Double)
+
+    private fun hexToBytes(h: String): ByteArray = ByteArray(h.length / 2) { h.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+    private fun parseHlsMedia(text: String, base: String): HlsPlaylist {
+        var seq = 0L
+        var target = 6.0
+        var ended = false
+        var map: String? = null
+        var key: HlsKey? = null
+        var dur = 0.0
+        val out = ArrayList<HlsSeg>()
+        for (raw in text.lines()) {
+            val l = raw.trim()
+            when {
+                l.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> seq = l.substringAfter(':').trim().toLongOrNull() ?: 0L
+                l.startsWith("#EXT-X-TARGETDURATION:") -> target = l.substringAfter(':').trim().toDoubleOrNull() ?: 6.0
+                l.startsWith("#EXT-X-ENDLIST") -> ended = true
+                l.startsWith("#EXT-X-MAP:") -> map = Regex("URI=\"([^\"]+)\"").find(l)?.groupValues?.get(1)
+                l.startsWith("#EXT-X-KEY:") -> {
+                    val method = Regex("METHOD=([A-Z0-9-]+)").find(l)?.groupValues?.get(1) ?: "NONE"
+                    key = when (method) {
+                        "NONE" -> null
+                        "AES-128" -> {
+                            val uri = Regex("URI=\"([^\"]+)\"").find(l)?.groupValues?.get(1)
+                                ?: throw IOException("Encrypted stream without a key address")
+                            val iv = Regex("IV=0[xX]([0-9a-fA-F]+)").find(l)?.groupValues?.get(1)?.let { hexToBytes(it.padStart(32, '0')) }
+                            HlsKey(resolve(base, uri), iv)
+                        }
+                        else -> throw IOException("Protected (DRM) streams are not supported")
+                    }
+                }
+                l.startsWith("#EXTINF:") -> dur = l.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0
+                l.isNotEmpty() && !l.startsWith("#") -> {
+                    out.add(HlsSeg(resolve(base, l), seq + out.size, dur, key))
+                    dur = 0.0
+                }
+            }
+        }
+        return HlsPlaylist(out, ended, map, target)
+    }
+
+    /** One segment, decrypted when the playlist uses plain AES-128 (the key address is part of the playlist). */
+    private fun fetchSeg(t: DownloadTask, seg: HlsSeg, keys: MutableMap<String, ByteArray>): ByteArray {
+        val data = fetchBytes(t, seg.url)
+        val k = seg.key ?: return data
+        val key = synchronized(keys) { keys[k.uri] } ?: fetchBytes(t, k.uri).also {
+            if (it.size != 16) throw IOException("Unexpected key size")
+            synchronized(keys) { keys[k.uri] = it }
+        }
+        val iv = k.iv ?: ByteArray(16).also { var v = seg.seq; for (i in 15 downTo 8) { it[i] = (v and 0xFF).toByte(); v = v shr 8 } }
+        val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.IvParameterSpec(iv))
+        return c.doFinal(data)
+    }
+
     private suspend fun runHls(t: DownloadTask) {
         val part = partFile(t.id)
         part.delete()
@@ -488,45 +546,79 @@ object DownloadEngine {
             text = fetchText(t, playlistUrl)
         }
 
-        if (Regex("#EXT-X-KEY:.*METHOD=(?!NONE)").containsMatchIn(text)) {
-            throw IOException("Encrypted (DRM) streams are not supported")
-        }
-        if (!text.contains("#EXT-X-ENDLIST")) throw IOException("Live streams are not supported")
+        var pl = parseHlsMedia(text, playlistUrl)
+        if (pl.segs.isEmpty() && pl.ended) throw IOException("Playlist has no segments")
+        val live = !pl.ended
+        val capSec = Prefs.liveRecordMinutes * 60.0
 
-        val mapUri = Regex("#EXT-X-MAP:.*URI=\"([^\"]+)\"").find(text)?.groupValues?.get(1)
-        val segments = text.lines().map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .map { resolve(playlistUrl, it) }
-        if (segments.isEmpty()) throw IOException("Playlist has no segments")
-
-        val ext = if (mapUri != null) "mp4" else "ts"
+        val ext = if (pl.map != null) "mp4" else "ts"
         val name = t.fileName.substringBeforeLast('.', t.fileName) + "." + ext
-        update(t.id) { it.copy(total = segments.size.toLong(), downloaded = 0, fileName = name) }
+        update(t.id) {
+            it.copy(
+                total = if (live) capSec.toLong() else pl.segs.size.toLong(), downloaded = 0, fileName = name,
+                note = if (live) "Recording live stream\u2026" else null
+            )
+        }
 
+        val keys = HashMap<String, ByteArray>()
         var bytes = 0L
         var lastBytes = 0L
         var lastT = System.nanoTime()
         var ema = 0.0
+        var lastSeq = -1L
+        var recorded = 0.0
+        var done = 0
+        var failures = 0
         FileOutputStream(part).use { out ->
-            if (mapUri != null) {
-                val init = fetchBytes(t, resolve(playlistUrl, mapUri))
+            pl.map?.let { m ->
+                val init = fetchBytes(t, resolve(playlistUrl, m))
                 out.write(init)
                 bytes += init.size
             }
-            var done = 0
-            for (batch in segments.chunked(Prefs.connections.coerceIn(2, 8))) {
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                val datas = coroutineScope { batch.map { seg -> async { fetchBytes(t, seg) } }.awaitAll() }
-                datas.forEach { out.write(it); bytes += it.size }
-                done += batch.size
-                val now = System.nanoTime()
-                val inst = (bytes - lastBytes) * 1e9 / (now - lastT)
-                ema = if (ema == 0.0) inst else ema * 0.6 + inst * 0.4
-                lastBytes = bytes
-                lastT = now
-                update(t.id) { it.copy(downloaded = done.toLong(), speedBps = ema.toLong()) }
+                val fresh = pl.segs.filter { it.seq > lastSeq }
+                for (batch in fresh.chunked(Prefs.connections.coerceIn(2, 8))) {
+                    currentCoroutineContext().ensureActive()
+                    val datas = coroutineScope {
+                        batch.map { seg ->
+                            async {
+                                try {
+                                    fetchSeg(t, seg, keys)
+                                } catch (e: IOException) {
+                                    if (live) null else throw e // a live segment that already expired is simply skipped
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    batch.forEachIndexed { i, seg ->
+                        datas[i]?.let { out.write(it); bytes += it.size }
+                        recorded += seg.dur
+                        lastSeq = seg.seq
+                    }
+                    done += batch.size
+                    val now = System.nanoTime()
+                    val inst = (bytes - lastBytes) * 1e9 / (now - lastT)
+                    ema = if (ema == 0.0) inst else ema * 0.6 + inst * 0.4
+                    lastBytes = bytes
+                    lastT = now
+                    val shown = if (live) recorded.toLong().coerceAtMost(capSec.toLong()) else done.toLong()
+                    update(t.id) { it.copy(downloaded = shown, speedBps = ema.toLong()) }
+                }
+                if (pl.ended || !live) break
+                if (recorded >= capSec) break
+                kotlinx.coroutines.delay((pl.target * 500).toLong().coerceIn(1000L, 5000L))
+                try {
+                    text = fetchText(t, playlistUrl)
+                    pl = parseHlsMedia(text, playlistUrl)
+                    failures = 0
+                } catch (e: IOException) {
+                    // the stream may simply have ended - keep what we have
+                    if (++failures > 6) { if (bytes > 0) break else throw e }
+                }
             }
         }
+        if (bytes == 0L) throw IOException("Nothing was recorded")
         finish(t.id, part, name, if (ext == "mp4") "video/mp4" else "video/mp2t")
     }
 

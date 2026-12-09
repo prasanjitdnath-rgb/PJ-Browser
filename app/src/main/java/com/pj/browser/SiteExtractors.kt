@@ -20,7 +20,7 @@ object SiteExtractors {
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        Http.base.newBuilder()
             .dns(DnsManager.okDns)
             .proxySelector(UserProxy.selector)
             .connectTimeout(8, TimeUnit.SECONDS)

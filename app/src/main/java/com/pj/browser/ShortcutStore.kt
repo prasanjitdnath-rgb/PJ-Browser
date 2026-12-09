@@ -12,22 +12,34 @@ object ShortcutStore {
         private set
 
     private val defaults = listOf(
-        Shortcut("Wikipedia", "https://en.wikipedia.org", "\uD83D\uDCDA"),
-        Shortcut("Archive", "https://archive.org", "\uD83C\uDFDB\uFE0F"),
-        Shortcut("Commons", "https://commons.wikimedia.org", "\uD83D\uDDBC\uFE0F"),
-        Shortcut("Jamendo", "https://www.jamendo.com", "\uD83C\uDFB5"),
-        Shortcut("Pixabay", "https://pixabay.com", "\uD83D\uDCF7"),
-        Shortcut("Pexels", "https://www.pexels.com", "\uD83C\uDFAC"),
-        Shortcut("News", "https://news.ycombinator.com", "\uD83D\uDCF0"),
-        Shortcut("Bing", "https://www.bing.com", "\uD83D\uDD0E")
+        Shortcut("Google", "https://www.google.com"),
+        Shortcut("Bing", "https://www.bing.com"),
+        Shortcut("YouTube", "https://m.youtube.com"),
+        Shortcut("Dailymotion", "https://www.dailymotion.com"),
+        Shortcut("Facebook", "https://m.facebook.com"),
+        Shortcut("Instagram", "https://www.instagram.com"),
+        Shortcut("X", "https://x.com"),
+        Shortcut("WhatsApp", "https://web.whatsapp.com"),
+        Shortcut("Wikipedia", "https://en.wikipedia.org"),
+        Shortcut("Reddit", "https://www.reddit.com"),
+        Shortcut("Amazon", "https://www.amazon.in"),
+        Shortcut("Flipkart", "https://www.flipkart.com")
     )
+
+    /** Bump this to wipe every saved shortcut once and start again from [defaults]. */
+    private const val DEFAULTS_VERSION = 2
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("pj_shortcuts", Context.MODE_PRIVATE)
 
     fun norm(u: String) = u.trim().lowercase().trimEnd('/')
 
     fun list(ctx: Context): List<Shortcut> {
-        val raw = sp(ctx).getString("list", null) ?: return defaults
+        val prefs = sp(ctx)
+        if (prefs.getInt("defaults_v", 0) < DEFAULTS_VERSION) {
+            prefs.edit().remove("list").putInt("defaults_v", DEFAULTS_VERSION).apply()
+            return defaults
+        }
+        val raw = prefs.getString("list", null) ?: return defaults
         return try {
             val arr = JSONArray(raw)
             (0 until arr.length()).map {

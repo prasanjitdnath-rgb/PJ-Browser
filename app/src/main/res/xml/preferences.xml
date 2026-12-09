@@ -171,6 +171,32 @@
             app:title="Download location" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Passwords">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="save_passwords"
+            app:summary="Offer to save and update logins. Stored encrypted on this phone only."
+            app:title="Save passwords" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="auth_fill"
+            app:summary="Ask for fingerprint / face / screen lock before filling or showing a password"
+            app:title="Require unlock" />
+        <Preference
+            app:key="open_passwords"
+            app:title="Saved passwords" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Downloads">
+        <ListPreference
+            app:defaultValue="30"
+            app:entries="@array/live_names"
+            app:entryValues="@array/live_values"
+            app:key="live_record_min"
+            app:title="Live stream recording length"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Live dubbing (built-in player)">
         <EditTextPreference
             app:defaultValue="https://api.groq.com/openai/v1"

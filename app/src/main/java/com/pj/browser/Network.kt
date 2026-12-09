@@ -315,3 +315,13 @@ object NetConfig {
         }
     }
 }
+
+
+/** One shared connection pool / dispatcher for every HTTP client in the app (fewer sockets, less memory, faster reuse). */
+object Http {
+    val base: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES))
+            .build()
+    }
+}

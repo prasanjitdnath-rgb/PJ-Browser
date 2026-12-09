@@ -380,6 +380,10 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ tabs
 
     /** Default mobile user agent without the "; wv" / "Version/x" WebView markers, so sites treat it like Chrome. */
+    private val blankPoster: android.graphics.Bitmap by lazy { android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888) }
+
+    private val passFlow by lazy { PassFlow(this) }
+
     private val chromeUa: String? by lazy {
         try {
             WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace(Regex("Version/\\d+(\\.\\d+)? "), "").takeIf { it.isNotBlank() }
@@ -443,6 +447,15 @@ class MainActivity : AppCompatActivity() {
                     when (d.optString("t")) {
                         // auto-skip fallback: real screen tap on the "Skip" button (only trusted sites, main frame only)
                         "tap" -> if (isMainFrame && Prefs.autoSkip) nativeTap(tab, d.optDouble("fx", -1.0), d.optDouble("fy", -1.0))
+                        "vinfo" -> {
+                            val w = d.optInt("w", 0)
+                            val h = d.optInt("h", 0)
+                            tab.vinfo = VInfo(
+                                d.optString("src"), d.optDouble("pos", 0.0), w, h, d.optBoolean("live"),
+                                d.optString("ref"), d.optString("title"), d.optBoolean("fs"), android.os.SystemClock.elapsedRealtime()
+                            )
+                            if (customView != null && tab === current) applyOrientation(w, h)
+                        }
                         "get" -> if (Prefs.resume) ResumeStore.get(k)?.let {
                             reply.postMessage(JSONObject().put("t", "pos").put("key", k).put("pos", it / 1000.0).toString())
                         }
@@ -454,6 +467,22 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {
             }
+        }
+
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                // login / change-password forms (https pages, top frame only)
+                WebViewCompat.addWebMessageListener(wv, "PJPass", setOf("*")) { _, message, origin, isMainFrame, _ ->
+                    if (!isMainFrame || tab.incognito || !Prefs.savePasswords) return@addWebMessageListener
+                    val o = Vault.originOf(origin) ?: return@addWebMessageListener
+                    val d = try { JSONObject(message.data ?: return@addWebMessageListener) } catch (_: Exception) { return@addWebMessageListener }
+                    when (d.optString("t")) {
+                        "cred" -> passFlow.onCred(tab, o, d)
+                        "form" -> passFlow.onForm(tab, o)
+                    }
+                }
+            }
+        } catch (_: Exception) {
         }
 
         wv.webViewClient = object : WebViewClient() {
@@ -525,6 +554,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 tab.url = url
                 tab.loading = false
+                passFlow.pageFinished(tab)
                 if (url.startsWith("https://accounts.google.com/gsi/transform") && tab.opener == null) {
                     // this helper page only works inside a sign-in pop-up; if it ended up alone, don't leave the user stranded
                     handler.postDelayed({
@@ -575,6 +605,19 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (!title.isNullOrBlank()) tab.title = title
+            }
+
+            // no grey "default poster" - pages get the animated loading thumbnail from the injected script instead
+            override fun getDefaultVideoPoster(): android.graphics.Bitmap? = blankPoster
+
+            override fun getVideoLoadingProgressView(): View? = android.widget.FrameLayout(this@MainActivity).apply {
+                addView(
+                    android.widget.ProgressBar(this@MainActivity).apply {
+                        isIndeterminate = true
+                        indeterminateTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.pj_blue))
+                    },
+                    android.widget.FrameLayout.LayoutParams(dp(44), dp(44), android.view.Gravity.CENTER)
+                )
             }
 
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
@@ -1002,6 +1045,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Rule added", Toast.LENGTH_SHORT).show()
             }
         }
+        row(R.drawable.ic_key, "Passwords") { startInternal(Intent(this, PasswordsActivity::class.java)) }
         row(R.drawable.ic_settings, "Browser Settings") { startInternal(Intent(this, SettingsActivity::class.java)) }
 
         popup.showAsDropDown(anchor, 0, 0, Gravity.END)
@@ -1301,7 +1345,7 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ fullscreen web video
 
-    private class VideoInfo(val src: String, val posMs: Long, val title: String)
+    private class VideoInfo(val src: String, val posMs: Long, val title: String, val ref: String? = null)
 
     private fun parseVideoInfo(raw: String?): VideoInfo? {
         return try {
@@ -1323,7 +1367,7 @@ class MainActivity : AppCompatActivity() {
         playerLauncher.launch(
             Intent(this, PlayerActivity::class.java)
                 .putExtra("uri", info.src).putExtra("kind", MediaKind.VIDEO.name).putExtra("title", info.title)
-                .putExtra("referer", tab.url).putExtra("ua", tab.webView.settings.userAgentString)
+                .putExtra("referer", info.ref ?: tab.url).putExtra("ua", tab.webView.settings.userAgentString)
                 .putExtra("cookie", CookieManager.getInstance().getCookie(info.src))
                 .putExtra("start", info.posMs)
         )
@@ -1350,17 +1394,24 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** Sites whose players use protected / adaptive streams that the built-in player cannot open. */
+    private val noPjPlayerHosts = listOf(
+        "youtube.com", "youtu.be", "netflix.com", "primevideo.com", "hotstar.com", "jiocinema.com",
+        "disneyplus.com", "hbomax.com", "max.com", "spotify.com", "sonyliv.com", "zee5.com"
+    )
+
     private fun showCustomView(view: View, cb: WebChromeClient.CustomViewCallback) {
         if (customView != null) {
             cb.onCustomViewHidden()
             return
         }
         val tab = current
-        if (Prefs.usePjPlayer && tab != null) {
-            // Replace the website's full-screen player with PJ Player when the video is a direct file / HLS stream
+        val host = hostOf(tab?.url)
+        if (Prefs.usePjPlayer && tab != null && noPjPlayerHosts.none { host == it || host.endsWith(".$it") }) {
+            // Replace the website's full-screen player with PJ Player whenever a playable source can be found
             tab.webView.evaluateJavascript(Scripts.VIDEO_SRC) { raw ->
-                val info = parseVideoInfo(raw)
-                if (info != null && playableByPjPlayer(info.src)) {
+                val info = pickPjSource(tab, parseVideoInfo(raw))
+                if (info != null) {
                     cb.onCustomViewHidden()
                     openInPjPlayer(tab, info)
                 } else {
@@ -1372,19 +1423,54 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Rotates to landscape or portrait to match the video's aspect ratio. */
+    /**
+     * Where can PJ Player get this video from?
+     *  1. a plain file / HLS link on the page itself,
+     *  2. the same, but inside an embedded player frame,
+     *  3. players that stream through the browser (blob:) - use the stream address the page itself loaded.
+     */
+    private fun pickPjSource(tab: Tab, main: VideoInfo?): VideoInfo? {
+        if (main != null && playableByPjPlayer(main.src)) return main
+        val vi = tab.vinfo?.takeIf { android.os.SystemClock.elapsedRealtime() - it.at < 8000 }
+        if (vi != null && playableByPjPlayer(vi.src)) {
+            return VideoInfo(vi.src, if (vi.live) 0L else (vi.pos * 1000).toLong(), vi.title.ifBlank { tab.title }, vi.ref.takeIf { it.startsWith("http") })
+        }
+        if (main == null && vi == null) return null // no video element involved
+        val s = bestSniffedStream(tab) ?: return null
+        val pos = if (vi?.live == true) 0L else (main?.posMs ?: vi?.let { (it.pos * 1000).toLong() } ?: 0L)
+        return VideoInfo(s.url, pos, (vi?.title ?: tab.title).ifBlank { tab.title }, vi?.ref?.takeIf { it.startsWith("http") })
+    }
+
+    /** Prefers HLS playlists (the real stream) over plain files (often ads / previews). */
+    private fun bestSniffedStream(tab: Tab): SniffedMedia? {
+        val vids = tab.media.values.filter { it.kind == MediaKind.VIDEO && playableByPjPlayer(it.url) }
+        if (vids.isEmpty()) return null
+        val hls = vids.filter { it.url.substringBefore('?').lowercase().endsWith(".m3u8") }
+        if (hls.isNotEmpty()) return hls.firstOrNull { Regex("master|index|playlist|main|manifest", RegexOption.IGNORE_CASE).containsMatchIn(it.url) } ?: hls.first()
+        return vids.last()
+    }
+
+    private fun applyOrientation(w: Int, h: Int) {
+        if (customView == null || w <= 0 || h <= 0) return
+        requestedOrientation = if (w >= h) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    }
+
+    /** Rotates to landscape or portrait to match the video's shape - also for players inside embedded frames. */
     private fun checkOrientation(tries: Int) {
         if (customView == null) return
-        current?.webView?.evaluateJavascript(Scripts.VIDEO_SIZE) { r ->
+        val tab = current
+        val vi = tab?.vinfo?.takeIf { it.w > 0 && it.h > 0 && android.os.SystemClock.elapsedRealtime() - it.at < 15000 }
+        if (vi != null) {
+            applyOrientation(vi.w, vi.h)
+            return
+        }
+        tab?.webView?.evaluateJavascript(Scripts.VIDEO_SIZE) { r ->
             val parts = (r ?: "").trim('"').split("x")
             val w = parts.getOrNull(0)?.toIntOrNull() ?: 0
             val h = parts.getOrNull(1)?.toIntOrNull() ?: 0
-            if (w > 0 && h > 0) {
-                requestedOrientation = if (w >= h) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            } else if (tries < 12) {
-                handler.postDelayed({ checkOrientation(tries + 1) }, 250)
-            }
+            if (w > 0 && h > 0) applyOrientation(w, h)
+            else if (tries < 24) handler.postDelayed({ checkOrientation(tries + 1) }, 250)
         }
     }
 
@@ -1395,6 +1481,7 @@ class MainActivity : AppCompatActivity() {
         }
         customView = view
         customViewCallback = cb
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR // follow the phone until the video size is known
         fullscreen.addView(view)
         fullscreen.visibility = View.VISIBLE
         mainUi.visibility = View.GONE

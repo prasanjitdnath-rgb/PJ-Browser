@@ -68,7 +68,7 @@ class BackgroundPlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder().dns(DnsManager.okDns).proxySelector(UserProxy.selector)
+        Http.base.newBuilder().dns(DnsManager.okDns).proxySelector(UserProxy.selector)
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
     }
     private lateinit var nm: NotificationManager

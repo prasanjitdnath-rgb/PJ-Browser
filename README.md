@@ -27,6 +27,16 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.7.0
+- **Animated loading thumbnail** - the grey default video poster is gone; videos show a shimmering, animated loading thumbnail until the first picture arrives.
+- **Built-in player fixes** - clear error messages with *Try again*, automatic reconnect, jump-to-live for live streams (LIVE badge, tap to go live), HTTP-to-HTTPS redirects, `Origin` header, and playlists without a ".m3u8" ending.
+- **Live and encrypted downloads** - live HLS streams can be recorded (length set in Settings), and plain AES-128 encrypted HLS videos are downloaded and decrypted.
+- **Full-screen rotation everywhere** - the player rotates to the video's shape, also for players inside embedded frames.
+- **Full-screen in the built-in player** - works for plain files, embedded players and sites that stream through the browser.
+- **Password manager** - save, update and fill logins. AES-256-GCM, key in the Android Keystore (secure hardware where available), site names hashed, no cloud backup, fingerprint / screen-lock before fill or view. Needs a screen lock on the phone.
+- **New start page** - Google, Bing, YouTube, Dailymotion, Facebook, Instagram, X, WhatsApp, Wikipedia, Reddit, Amazon, Flipkart (old shortcuts were cleared once).
+- **Speed** - one shared network pool, lighter background scripts.
+
 ## What's new in 1.6.0
 - **Animated error page** - a professional, animated "can't reach this page" screen (offline / site not found / timeout / secure-connection problems) with Try again, Go back and Home. It reloads by itself when the internet returns.
 - **Motion everywhere** - screen transitions, dialogs and menus, button press feedback, list entrance animation, tab switcher, player controls and the start page.

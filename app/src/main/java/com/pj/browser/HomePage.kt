@@ -9,6 +9,17 @@ import android.util.Base64
 object HomePage {
     private val palette = listOf("#5C6BC0", "#26A69A", "#EF6C00", "#8E24AA", "#3949AB", "#00897B", "#D81B60")
 
+    private val brand = mapOf(
+        "google" to "#4285F4", "bing" to "#00809D", "youtube" to "#FF0000", "dailymotion" to "#0066DC",
+        "facebook" to "#1877F2", "instagram" to "#E1306C", "x" to "#111111", "whatsapp" to "#25D366",
+        "wikipedia" to "#636466", "reddit" to "#FF4500", "amazon" to "#FF9900", "flipkart" to "#2874F0"
+    )
+
+    private fun colorFor(host: String): String {
+        val key = host.removePrefix("www.").removePrefix("m.").removePrefix("web.").substringBefore('.')
+        return brand[key] ?: palette[(host.hashCode() and 0x7fffffff) % palette.size]
+    }
+
     fun render(ctx: Context): String {
         val template = ctx.assets.open("home.html").bufferedReader().use { it.readText() }
         val sb = StringBuilder()
@@ -24,7 +35,7 @@ object HomePage {
                 }
                 s.emoji.isNotEmpty() -> "<span>${s.emoji}</span>"
                 else -> {
-                    val c = palette[(host.hashCode() and 0x7fffffff) % palette.size]
+                    val c = colorFor(host)
                     val letter = TextUtils.htmlEncode(host.removePrefix("www.").take(1).uppercase())
                     "<span><i class=\"ltr\" style=\"color:$c\">$letter</i></span>"
                 }

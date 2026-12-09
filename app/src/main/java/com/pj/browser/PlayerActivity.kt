@@ -36,6 +36,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -43,6 +44,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -73,6 +75,10 @@ class PlayerActivity : AppCompatActivity() {
     private var resizeIdx = 0
     private var rotMode = 0
     private var userRotated = false
+    private var retries = 0
+    private var triedHls = false
+    private var errorBox: View? = null
+    private var errorText: TextView? = null
     private var repeatOne = false
     private var seeking = false
     private var inPip = false
@@ -177,11 +183,20 @@ class PlayerActivity : AppCompatActivity() {
 
         // ---- ExoPlayer
         val headers = HashMap<String, String>()
-        intent.getStringExtra("referer")?.let { if (it.startsWith("http")) headers["Referer"] = it }
-        intent.getStringExtra("cookie")?.let { if (it.isNotBlank()) headers["Cookie"] = it }
-        val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers).apply {
-            intent.getStringExtra("ua")?.let { setUserAgent(it) }
+        intent.getStringExtra("referer")?.let {
+            if (it.startsWith("http")) {
+                headers["Referer"] = it
+                // many video servers also check that the request "comes from" the page's origin
+                try { Uri.parse(it).let { u -> if (u.scheme != null && u.host != null) headers["Origin"] = u.scheme + "://" + u.authority } } catch (_: Exception) {}
+            }
         }
+        intent.getStringExtra("cookie")?.let { if (it.isNotBlank()) headers["Cookie"] = it }
+        val http = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(headers)
+            .setAllowCrossProtocolRedirects(true)   // http -> https redirects are common on video hosts
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .apply { intent.getStringExtra("ua")?.let { setUserAgent(it) } }
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
         val p = ExoPlayer.Builder(this)
             .setRenderersFactory(DubRenderersFactory(this, dubTap))
@@ -196,11 +211,15 @@ class PlayerActivity : AppCompatActivity() {
         val start = intent.getLongExtra("start", -1L)
         val saved = if (start >= 0) start else if (Prefs.resume) ResumeStore.get(uri) else null
         if (saved != null && saved > 5_000) {
-            p.setMediaItem(MediaItem.fromUri(uri), saved)
+            p.setMediaItem(buildItem(uri, false), saved)
             Toast.makeText(this, "Resuming from ${ResumeStore.fmt(saved)}", Toast.LENGTH_SHORT).show()
         } else {
-            p.setMediaItem(MediaItem.fromUri(uri))
+            p.setMediaItem(buildItem(uri, false))
         }
+        errorBox = findViewById(R.id.errorBox)
+        errorText = findViewById(R.id.errorText)
+        findViewById<View>(R.id.errorRetry).setOnClickListener { retryNow() }
+        findViewById<View>(R.id.errorClose).setOnClickListener { finish() }
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) dubber?.flush()
@@ -216,7 +235,13 @@ class PlayerActivity : AppCompatActivity() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) { ResumeStore.clear(uri); if (!locked) setControls(true) }
+                if (state == Player.STATE_READY) {
+                    retries = 0
+                    errorBox?.visibility = View.GONE
+                }
             }
+
+            override fun onPlayerError(error: PlaybackException) = handleError(error)
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (!userRotated && videoSize.width > 0 && videoSize.height > 0) {
@@ -392,12 +417,97 @@ class PlayerActivity : AppCompatActivity() {
     private fun updateProgress() {
         val p = player ?: return
         val dur = p.duration
+        val live = p.isCurrentMediaItemLive
         if (dur > 0 && !seeking) {
             seek.max = (dur / 1000).toInt()
             seek.progress = (p.currentPosition / 1000).toInt()
             seek.secondaryProgress = (p.bufferedPosition / 1000).toInt()
             tvPos.text = ResumeStore.fmt(p.currentPosition)
-            tvDur.text = ResumeStore.fmt(dur)
+            if (live) {
+                // behind the live edge? show how far, tap to jump to live
+                val behind = p.currentLiveOffset
+                val atEdge = behind != C.TIME_UNSET && behind < 8_000
+                tvDur.text = if (atEdge) "\u25CF LIVE" else "LIVE \u2022 -" + ResumeStore.fmt(if (behind == C.TIME_UNSET) 0 else behind)
+                tvDur.setTextColor(if (atEdge) 0xFFFF4D4D.toInt() else 0xFFFFFFFF.toInt())
+                tvDur.setOnClickListener { p.seekToDefaultPosition(); p.play() }
+            } else {
+                tvDur.text = ResumeStore.fmt(dur)
+                tvDur.setTextColor(0xFFFFFFFF.toInt())
+                tvDur.setOnClickListener(null)
+                tvDur.isClickable = false
+            }
+        } else if (live && !seeking) {
+            tvPos.text = "LIVE"
+            tvDur.text = ""
+        }
+    }
+
+    // ------------------------------------------------------------------ source + errors
+
+    private fun looksHls(u: String) = u.substringBefore('?').lowercase().endsWith(".m3u8") || u.contains(".m3u8", ignoreCase = true)
+
+    private fun buildItem(u: String, forceHls: Boolean): MediaItem {
+        val b = MediaItem.Builder().setUri(u)
+        if (forceHls || looksHls(u)) b.setMimeType(MimeTypes.APPLICATION_M3U8)
+        return b.build()
+    }
+
+    private fun showError(msg: String) {
+        errorText?.text = msg
+        errorBox?.visibility = View.VISIBLE
+        setControls(true)
+    }
+
+    private fun retryNow() {
+        val p = player ?: return
+        errorBox?.visibility = View.GONE
+        retries = 0
+        p.seekToDefaultPosition()
+        p.prepare()
+        p.play()
+    }
+
+    private fun handleError(e: PlaybackException) {
+        val p = player ?: return
+        when (e.errorCode) {
+            // live stream: we fell behind what the server still has - jump back to the live edge
+            PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
+                p.seekToDefaultPosition()
+                p.prepare()
+                return
+            }
+        }
+        val http = generateSequence(e.cause) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        val network = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            (e.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED && http == null)
+        val unrecognized = e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+            e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+            e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+        when {
+            // address has no ".m3u8" but is a playlist: retry once as HLS
+            unrecognized && !triedHls && !looksHls(uri) -> {
+                triedHls = true
+                p.setMediaItem(buildItem(uri, true))
+                p.prepare()
+                p.play()
+            }
+            network && retries < 4 -> {
+                retries++
+                Toast.makeText(this, "Connection lost - reconnecting ($retries/4)...", Toast.LENGTH_SHORT).show()
+                handler.postDelayed({ player?.let { it.prepare(); it.play() } }, 1200L * retries)
+            }
+            http != null && (http.responseCode == 401 || http.responseCode == 403 || http.responseCode == 410) ->
+                showError("The website refused direct playback (HTTP ${http.responseCode}).\nThe link may have expired or needs you to be signed in. Go back to the page and play it again.")
+            http != null && http.responseCode == 404 ->
+                showError("This video is no longer available (HTTP 404).")
+            network -> showError("Could not reach the video server.\nCheck your connection and try again.")
+            e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED || e.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                e.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+                showError("This phone cannot decode this video format.")
+            unrecognized -> showError("PJ Player does not recognise this video format.\nTry the page's own player or the download button.")
+            else -> showError("Playback failed (${e.errorCodeName}).")
         }
     }
 

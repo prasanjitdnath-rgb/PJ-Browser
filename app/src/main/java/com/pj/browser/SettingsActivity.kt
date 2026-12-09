@@ -52,6 +52,9 @@ class SettingsActivity : AppCompatActivity() {
                 it.inputType = InputType.TYPE_TEXT_VARIATION_URI
             }
 
+            findPreference<Preference>("open_passwords")?.setOnPreferenceClickListener {
+                startActivity(android.content.Intent(requireContext(), PasswordsActivity::class.java)); true
+            }
             findPreference<EditTextPreference>("dub_api_key")?.apply {
                 setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
                 summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->

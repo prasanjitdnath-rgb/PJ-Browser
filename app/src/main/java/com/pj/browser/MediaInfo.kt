@@ -23,7 +23,7 @@ object MediaInfo {
 
     private val cache = ConcurrentHashMap<String, Info>()
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        Http.base.newBuilder()
             .dns(DnsManager.okDns)
             .proxySelector(UserProxy.selector)
             .followRedirects(true)

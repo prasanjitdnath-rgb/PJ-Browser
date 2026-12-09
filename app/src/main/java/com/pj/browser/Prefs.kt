@@ -68,6 +68,13 @@ object Prefs {
     val autoAudio: Boolean get() = bool("auto_audio", true)
     val autoSkip: Boolean get() = bool("auto_skip", true)
 
+    // password manager
+    val savePasswords: Boolean get() = bool("save_passwords", true)
+    val authFill: Boolean get() = bool("auth_fill", true)
+
+    // live HLS recording length (minutes)
+    val liveRecordMinutes: Int get() = (str("live_record_min", "30").toIntOrNull() ?: 30).coerceIn(1, 360)
+
     // live dubbing (built-in player)
     val dubUrl: String get() = str("dub_api_url", "https://api.groq.com/openai/v1").trim().trimEnd('/')
     val dubKey: String get() = str("dub_api_key", "").trim()
