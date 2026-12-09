@@ -32,4 +32,14 @@
         <item>60</item>
         <item>120</item>
     </string-array>
+    <string-array name="adblock_names">
+        <item>Strong - ads, trackers, pop-ups, overlays</item>
+        <item>Light - only well-known ad servers (partly off)</item>
+        <item>Off</item>
+    </string-array>
+    <string-array name="adblock_values">
+        <item>strong</item>
+        <item>light</item>
+        <item>off</item>
+    </string-array>
 </resources>

@@ -24,11 +24,17 @@
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Privacy &amp; security">
-        <SwitchPreferenceCompat
-            app:defaultValue="true"
-            app:key="adblock"
-            app:summary="Blocks common ad and tracking servers"
-            app:title="Block ads &amp; trackers" />
+        <ListPreference
+            app:defaultValue="strong"
+            app:entries="@array/adblock_names"
+            app:entryValues="@array/adblock_values"
+            app:key="adblock_mode"
+            app:title="Ad blocker"
+            app:useSimpleSummaryProvider="true" />
+        <Preference
+            app:key="adblock_sites"
+            app:summary="Websites where the ad blocker is switched off (tap one to block ads there again)"
+            app:title="Ad blocker: allowed sites" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="auto_skip"
@@ -102,10 +108,20 @@
             app:summary="Keep video / audio playing when you leave the app or turn off the screen"
             app:title="Background play" />
         <SwitchPreferenceCompat
-            app:defaultValue="true"
+            app:defaultValue="false"
             app:key="use_pj_player"
-            app:summary="When a website video goes full screen, open it in PJ Player (direct MP4 / HLS videos; protected players such as YouTube keep their own)"
-            app:title="Play website videos in PJ Player" />
+            app:summary="When a website video goes full screen, open it in PJ Player instead (plain MP4 / HLS and most embedded players; YouTube and protected sites keep their own full screen)"
+            app:title="Full screen opens PJ Player" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="pj_play_btn"
+            app:summary="Show a floating button on pages that have a playable video"
+            app:title="'Play in PJ Player' button" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="pj_continue_web"
+            app:summary="Off: PJ Player starts at 0:00. On: it continues from where the web page's video was"
+            app:title="Continue from the web page position" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="auto_audio"

@@ -52,6 +52,19 @@ class SettingsActivity : AppCompatActivity() {
                 it.inputType = InputType.TYPE_TEXT_VARIATION_URI
             }
 
+            findPreference<Preference>("adblock_sites")?.setOnPreferenceClickListener {
+                val list = AdBlocker.allowedSites()
+                if (list.isEmpty()) {
+                    android.widget.Toast.makeText(requireContext(), "No sites are excluded - the ad blocker works everywhere", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Ad blocker is off on")
+                        .setItems(list.toTypedArray()) { _, i -> AdBlocker.blockSiteAgain(list[i]) }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
+                true
+            }
             findPreference<Preference>("open_passwords")?.setOnPreferenceClickListener {
                 startActivity(android.content.Intent(requireContext(), PasswordsActivity::class.java)); true
             }

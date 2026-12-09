@@ -17,6 +17,8 @@ object Prefs {
     fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
     fun str(key: String, def: String) = sp.getString(key, def) ?: def
     fun put(key: String, value: Boolean) = sp.edit().putBoolean(key, value).apply()
+    fun put(key: String, value: String) = sp.edit().putString(key, value).apply()
+    fun contains(key: String) = sp.contains(key)
 
     // search / home
     val searchEngine: String get() = str("search_engine", "bing")
@@ -64,7 +66,16 @@ object Prefs {
     val pageImages: Boolean get() = bool("page_images", true)
     val mediaImages: Boolean get() = bool("media_images", true)
     val mediaOnlyWorking: Boolean get() = bool("media_only_working", true)
-    val usePjPlayer: Boolean get() = bool("use_pj_player", true)
+    val usePjPlayer: Boolean get() = bool("use_pj_player", false)   // web full-screen -> PJ Player (off unless the user turns it on)
+    val continueWebPos: Boolean get() = bool("pj_continue_web", false) // open PJ Player at the web page's position instead of 0:00
+    val pjPlayButton: Boolean get() = bool("pj_play_btn", true)        // floating "Play in PJ Player" button
+
+    // ad blocker: off / light (partly off) / strong; old on-off switch is migrated
+    val adBlockMode: String get() {
+        val m = str("adblock_mode", "")
+        return if (m == "off" || m == "light" || m == "strong") m else if (bool("adblock", true)) "strong" else "off"
+    }
+    val adAllowRaw: String get() = str("adblock_allow", "")
     val autoAudio: Boolean get() = bool("auto_audio", true)
     val autoSkip: Boolean get() = bool("auto_skip", true)
 

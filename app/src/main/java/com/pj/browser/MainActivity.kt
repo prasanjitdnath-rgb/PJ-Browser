@@ -133,6 +133,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         Anim.pressAll(findViewById(android.R.id.content))
+        buildPlayChip()
 
         container = findViewById(R.id.webContainer)
         mainUi = findViewById(R.id.mainUi)
@@ -491,6 +492,14 @@ class MainActivity : AppCompatActivity() {
                 when (u.scheme) {
                     null, "http", "https", "file", "about", "data", "blob" -> {
                         if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) tab.gesture.add(stripHash(u.toString()))
+                        if (request.isForMainFrame && (u.scheme == "http" || u.scheme == "https")) {
+                            val ph = tab.pageHost.ifEmpty { hostOf(tab.url) }
+                            if (AdBlocker.navigationBlocked(u, ph, request.hasGesture())) {
+                                if (tab.opener != null && !view.canGoBack()) handler.post { if (tabs.contains(tab)) closeTab(tab) }
+                                notifyAdBlocked()
+                                return true
+                            }
+                        }
                         return false
                     }
                     "pj" -> {
@@ -527,7 +536,7 @@ class MainActivity : AppCompatActivity() {
                     tab.gsiCookies = true
                     view.post { CookieManager.getInstance().setAcceptThirdPartyCookies(view, true) }
                 }
-                if (AdBlocker.enabled && AdBlocker.isBlocked(host)) {
+                if (!request.isForMainFrame && AdBlocker.shouldBlock(request.url, tab.pageHost)) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 if (request.method == "GET") {
@@ -544,6 +553,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab.url = url
+                tab.pageHost = hostOf(url)
                 tab.loading = true
                 synchronized(tab.media) { tab.media.clear() }
                 // text first: hold network images back until the page is mostly loaded
@@ -862,6 +872,7 @@ class MainActivity : AppCompatActivity() {
         current?.let { captureThumb(it) }
         tabAdapter.notifyDataSetChanged()
         mainUi.visibility = View.INVISIBLE
+        pjChip?.visibility = View.GONE
         Anim.fadeIn(tabSwitcher, 240, 0.94f)
     }
 
@@ -885,6 +896,7 @@ class MainActivity : AppCompatActivity() {
         mediaBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
         mediaBadge.text = if (count > 99) "99+" else count.toString()
         tabCount.text = tabs.size.toString()
+        updatePlayChip(tab)
     }
 
     // ------------------------------------------------------------------ navigation
@@ -1027,10 +1039,12 @@ class MainActivity : AppCompatActivity() {
             tab.webView.reload()
         }
         row(R.drawable.ic_fullscreen, "Full screen") { setFullscreenPref(true) }
-        row(R.drawable.ic_shield, "Block ads & trackers", AdBlocker.enabled) {
-            Prefs.put("adblock", !Prefs.adBlock)
-            tab.webView.reload()
-        }
+        row(
+            R.drawable.ic_shield,
+            "Ad blocker: " + when (AdBlocker.mode) { "strong" -> "Strong"; "light" -> "Light"; else -> "Off" } +
+                (if (AdBlocker.blocked.get() > 0) " (${AdBlocker.blocked.get()} blocked)" else ""),
+            AdBlocker.enabled
+        ) { showAdBlockDialog(tab) }
         row(R.drawable.ic_headset, "Background play", Prefs.bgPlay) {
             Prefs.put("bg_play", !Prefs.bgPlay)
             applyTabSettings(tab)
@@ -1369,14 +1383,118 @@ class MainActivity : AppCompatActivity() {
                 .putExtra("uri", info.src).putExtra("kind", MediaKind.VIDEO.name).putExtra("title", info.title)
                 .putExtra("referer", info.ref ?: tab.url).putExtra("ua", tab.webView.settings.userAgentString)
                 .putExtra("cookie", CookieManager.getInstance().getCookie(info.src))
-                .putExtra("start", if (info.posMs >= 3000) info.posMs else -1L)
+                .putExtra("start", if (Prefs.continueWebPos && info.posMs >= 3000) info.posMs else -1L)
         )
+    }
+
+    private var lastAdToast = 0L
+
+    private fun notifyAdBlocked() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastAdToast < 3000) return
+        lastAdToast = now
+        Toast.makeText(this, "Blocked an ad redirect", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showAdBlockDialog(tab: Tab) {
+        val host = hostOf(tab.url)
+        val site = host.isNotEmpty() && !isHomeUrl(tab.url)
+        val allowed = site && AdBlocker.siteAllowed(host)
+        val items = arrayListOf("Strong - ads, trackers, pop-ups, overlays", "Light - only well-known ad servers (partly off)", "Off")
+        if (site) items.add(if (allowed) "Block ads on $host again" else "Turn off for $host only")
+        val checked = when (AdBlocker.mode) { "strong" -> 0; "light" -> 1; else -> 2 }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("Ad blocker")
+            .setSingleChoiceItems(items.toTypedArray(), checked) { d, i ->
+                when (i) {
+                    0 -> Prefs.put("adblock_mode", "strong")
+                    1 -> Prefs.put("adblock_mode", "light")
+                    2 -> Prefs.put("adblock_mode", "off")
+                    3 -> if (allowed) AdBlocker.blockSiteAgain(host) else AdBlocker.allowSite(host)
+                }
+                d.dismiss()
+                tabs.forEach { applyTabSettings(it) } // page scripts depend on the level and the allowed sites
+                tab.webView.reload()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    // ------------------------------------------------------------------ floating "Play in PJ Player" button
+
+    private var pjChip: TextView? = null
+    private var chipTab: Tab? = null
+    private val hideChip = Runnable { pjChip?.let { if (it.visibility == View.VISIBLE) Anim.fadeOut(it, 160) } }
+
+    private fun buildPlayChip() {
+        val root = findViewById<View>(R.id.mainUi).parent as ViewGroup
+        val chip = TextView(this).apply {
+            text = "Play in PJ Player"
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            compoundDrawablePadding = dp(8)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+            compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(18), dp(10))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xF01E6FE8.toInt())
+                cornerRadius = dp(26).toFloat()
+            }
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+            Anim.press(this)
+            setOnClickListener {
+                handler.removeCallbacks(hideChip)
+                visibility = View.GONE
+                current?.let { openVideoInPjPlayer(it) }
+            }
+        }
+        root.addView(
+            chip, 1,
+            android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM or android.view.Gravity.END
+            ).apply { setMargins(0, 0, dp(16), dp(84)) }
+        )
+        pjChip = chip
+    }
+
+    private fun playableCount(tab: Tab): Int {
+        val sniffed = synchronized(tab.media) { tab.media.values.count { it.kind == MediaKind.VIDEO && playableByPjPlayer(it.url) } }
+        val direct = tab.vinfo?.let { android.os.SystemClock.elapsedRealtime() - it.at < 8000 && playableByPjPlayer(it.src) } == true
+        return sniffed + (if (direct) 1 else 0)
+    }
+
+    private fun updatePlayChip(tab: Tab) {
+        val chip = pjChip ?: return
+        val host = hostOf(tab.url)
+        val n = if (Prefs.pjPlayButton && customView == null && tabSwitcher.visibility != View.VISIBLE &&
+            noPjPlayerHosts.none { host == it || host.endsWith(".$it") }
+        ) playableCount(tab) else 0
+        if (chipTab !== tab) {
+            chipTab = tab
+            handler.removeCallbacks(hideChip)
+            chip.visibility = View.GONE
+        }
+        if (n == 0) {
+            tab.chipSeen = 0
+            if (chip.visibility == View.VISIBLE) { handler.removeCallbacks(hideChip); Anim.fadeOut(chip, 140) }
+            return
+        }
+        if (n != tab.chipSeen) { // a new playable video appeared: show the button for a few seconds
+            tab.chipSeen = n
+            if (chip.visibility != View.VISIBLE) Anim.fadeIn(chip, 220, 0.8f)
+            handler.removeCallbacks(hideChip)
+            handler.postDelayed(hideChip, 9000)
+        }
     }
 
     private fun openVideoInPjPlayer(tab: Tab) {
         tab.webView.evaluateJavascript(Scripts.VIDEO_SRC) { raw ->
-            val info = parseVideoInfo(raw)
-            if (info != null && playableByPjPlayer(info.src)) openInPjPlayer(tab, info)
+            val info = pickPjSource(tab, parseVideoInfo(raw)) ?: bestSniffedStream(tab)?.let { VideoInfo(it.url, 0L, tab.title, null) }
+            if (info != null) openInPjPlayer(tab, info)
             else Toast.makeText(
                 this, "This page's video uses a protected stream that PJ Player can't open. Try the download button or the site's own player.",
                 Toast.LENGTH_LONG
@@ -1480,6 +1598,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         customView = view
+        pjChip?.visibility = View.GONE
         customViewCallback = cb
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR // follow the phone until the video size is known
         fullscreen.addView(view)

@@ -29,6 +29,8 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     var opener: Tab? = null                 // set for pop-up windows (e.g. Google sign-in)
     val gesture = HashSet<String>()         // pages the user opened on purpose (typed / tapped)
     var gsiCookies: Boolean = false
+    @Volatile var pageHost: String = ""    // host of the page being shown (for third-party ad checks)
+    var chipSeen: Int = 0                  // number of playable videos the PJ Player button was last shown for
     var vinfo: VInfo? = null               // last playing <video> reported by any frame of this tab
     var pendingCred: PendingCred? = null   // login just typed, waiting to see if it worked
     var fillShown: String = ""             // page for which the "fill saved login" bar was already shown

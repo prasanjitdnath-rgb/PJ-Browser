@@ -27,6 +27,12 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.8.0
+- **Stronger ad blocker with three levels** - *Strong* (about 88,000 known ad / tracker / malware servers, ad-looking third-party URLs, hidden ad boxes, click-jacking overlay removal, pop-up and redirect blocking), *Light* (partly off: only well-known ad servers) and *Off*. Any website can be switched off on its own (menu -> Ad blocker). The server list comes from StevenBlack/hosts (MIT licence).
+- **Player timeline starts at 0:00** - the seek-bar thumb now sits exactly at the beginning of the bar, and PJ Player starts at 0:00 unless you turn on *Continue from the web page position*.
+- **Full screen no longer jumps to PJ Player by default** - *Full screen opens PJ Player* is now an on/off switch in Settings (off by default).
+- **'Play in PJ Player' button** - a floating button appears on pages that have a playable video (on/off in Settings).
+
 ## What's new in 1.7.1
 - **Build fix** - the built-in player's new error handling referred to a variable that was out of scope (compile error in `PlayerActivity.kt`).
 - **YouTube ads no longer leave the video stuck** - only short clips are ever treated as ads (a long video is never sped up, muted or seeked), sound/speed are restored and playback is nudged to resume when the ad ends, the "jump to the end" last resort only fires when fast playback has really stalled, and the real-tap backup waits longer so it cannot land on the video.

@@ -8,5 +8,7 @@ class PJApp : Application() {
         Prefs.init(this)
         ResumeStore.init(this)
         DownloadEngine.init(this)
+        AdBlocker.migrate()
+        AdBlocker.preload(this)
     }
 }

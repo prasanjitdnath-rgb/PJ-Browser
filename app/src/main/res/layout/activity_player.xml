@@ -248,8 +248,9 @@
                     android:layout_weight="1"
                     android:progressDrawable="@drawable/seek_track"
                     android:splitTrack="false"
-                    android:thumb="@drawable/seek_thumb"
-                    android:thumbOffset="0dp" />
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
+                    android:thumb="@drawable/seek_thumb" />
 
                 <TextView
                     android:id="@+id/tvDur"
