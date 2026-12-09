@@ -563,31 +563,46 @@ object Scripts {
         var e=found[0];
         press(e);
         // still on screen after the first try -> the site ignores fake clicks, so send a real tap
-        if(tries>=2 && now-lastNative>1200){ lastNative=now; nativeTap(e); }
+        if(tries>=3 && now-lastNative>1200){ lastNative=now; nativeTap(e); }
       };
       // YouTube ad master plan (the ad stays visible, nothing is hidden):
       //  1 mute  2 play at max speed  3 click "Skip" the moment it appears  4 no Skip button -> just finishes fast
-      //  5 last resort only if fast playback stalls: jump near the end  6 restore sound + speed afterwards
+      //  5 last resort only if fast playback really stalls: jump near the end  6 give sound + speed back, make sure the video resumes
+      // Safety: only real ads are touched (short clips). A long video is never sped up, muted or seeked, even if the page
+      // still carries the "ad-showing" flag for a moment while the real video loads.
       if(host.indexOf('youtube.')>=0){
-        var adVid=null, adPrev=null, adT0=0, adTry=0, adLastJump=0;
+        var adVid=null, adPrev=null, adT0=0, adTry=0, adLastJump=0, adLastCT=-1, adLastMove=0;
+        var restore=function(){
+          var v=adVid; if(!v) return;
+          var r=adPrev.r; if(!r||r>=8) r=window.__pjRate||1;
+          try{ v.muted=adPrev.m; v.playbackRate=r; }catch(e){}
+          var was=adPrev.playing;
+          adVid=null; adPrev=null;
+          if(was){ [700,2200].forEach(function(ms){ setTimeout(function(){ try{ if(v.paused&&!v.ended&&!document.querySelector('.html5-video-player.ad-showing')) v.play().catch(function(){}); }catch(e){} },ms); }); }
+        };
         window.__pjAdCheck=function(){
           try{
             var pl=document.querySelector('.html5-video-player.ad-showing,.html5-video-player.ad-interrupting');
-            if(pl){
-              var v=pl.querySelector('video.html5-main-video')||pl.querySelector('video');
-              if(!v) return;
+            var v=pl?(pl.querySelector('video.html5-main-video')||pl.querySelector('video')):null;
+            var d=v?v.duration:0;
+            var isAd=!!v&&(!isFinite(d)||d<=0||d<=420);   // ads are short; a 12-minute video is never an ad
+            if(isAd){
               var now=Date.now();
-              if(!adVid||adVid!==v){ adVid=v; adPrev={m:v.muted,r:v.playbackRate}; adT0=now; adTry=0; adLastJump=0; }
+              if(!adVid||adVid!==v){ adVid=v; adPrev={m:v.muted,r:v.playbackRate,playing:!v.paused}; adT0=now; adTry=0; adLastJump=0; adLastCT=-1; adLastMove=now; }
               v.muted=true;
-              if(v.playbackRate!==16) v.playbackRate=16;
+              if(isFinite(d)&&d>0&&v.playbackRate!==16) v.playbackRate=16;
               tick();
-              var d=v.duration;
-              if(isFinite(d)&&d>0&&adTry<3&&now-adLastJump>2000&&now-adT0>Math.max(4000,d*100+3000)&&v.currentTime<d-1){
+              var ct=v.currentTime||0;
+              if(ct>adLastCT+0.05){ adLastCT=ct; adLastMove=now; }
+              // jump only if fast playback is truly stuck (no progress for 3 s) - never just because time passed
+              if(isFinite(d)&&d>1&&adTry<2&&now-adLastMove>3000&&now-adT0>4000&&now-adLastJump>3000&&ct<d-1){
                 adTry++; adLastJump=now; v.currentTime=d-0.3;
               }
-            } else if(adVid){
-              var r=adPrev.r; if(!r||r>=8) r=window.__pjRate||1;
-              adVid.muted=adPrev.m; adVid.playbackRate=r; adVid=null; adPrev=null;
+            } else {
+              if(adVid) restore();
+              // safety net: nothing but ads may stay fast-forwarded
+              var all=document.querySelectorAll('.html5-video-player video');
+              for(var i=0;i<all.length;i++){ if(all[i].playbackRate>=8&&!(all[i].duration<=420)) all[i].playbackRate=window.__pjRate||1; }
             }
           }catch(ex){}
         };

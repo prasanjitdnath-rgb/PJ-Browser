@@ -27,6 +27,11 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.7.1
+- **Build fix** - the built-in player's new error handling referred to a variable that was out of scope (compile error in `PlayerActivity.kt`).
+- **YouTube ads no longer leave the video stuck** - only short clips are ever treated as ads (a long video is never sped up, muted or seeked), sound/speed are restored and playback is nudged to resume when the ad ends, the "jump to the end" last resort only fires when fast playback has really stalled, and the real-tap backup waits longer so it cannot land on the video.
+- **Built-in player start position** - when a video opens somewhere other than 0:00 (page position or last watched spot) a bar says "Continuing from ..." with a *Start over* button. Tiny page positions (under 3 s) are ignored.
+
 ## What's new in 1.7.0
 - **Animated loading thumbnail** - the grey default video poster is gone; videos show a shimmering, animated loading thumbnail until the first picture arrives.
 - **Built-in player fixes** - clear error messages with *Try again*, automatic reconnect, jump-to-live for live streams (LIVE badge, tap to go live), HTTP-to-HTTPS redirects, `Origin` header, and playlists without a ".m3u8" ending.

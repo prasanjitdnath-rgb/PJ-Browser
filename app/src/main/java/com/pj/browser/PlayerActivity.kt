@@ -37,6 +37,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import com.google.android.material.snackbar.Snackbar
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -77,6 +78,7 @@ class PlayerActivity : AppCompatActivity() {
     private var userRotated = false
     private var retries = 0
     private var triedHls = false
+    private var srcUri: String = ""
     private var errorBox: View? = null
     private var errorText: TextView? = null
     private var repeatOne = false
@@ -129,7 +131,7 @@ class PlayerActivity : AppCompatActivity() {
             held = true
             prevSpeed = speed
             p.playbackParameters = PlaybackParameters(Prefs.holdSpeed)
-            holdBadge.text = "${Prefs.fmt(Prefs.holdSpeed)}x ▶▶"
+            holdBadge.text = "${Prefs.fmt(Prefs.holdSpeed)}x \u25B6\u25B6"
             holdBadge.visibility = View.VISIBLE
         }
     }
@@ -152,6 +154,7 @@ class PlayerActivity : AppCompatActivity() {
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         val uri = intent.getStringExtra("uri") ?: run { finish(); return }
+        srcUri = uri
         val kind = intent.getStringExtra("kind") ?: "VIDEO"
         currentUri = uri
         resumeKey = uri
@@ -212,7 +215,10 @@ class PlayerActivity : AppCompatActivity() {
         val saved = if (start >= 0) start else if (Prefs.resume) ResumeStore.get(uri) else null
         if (saved != null && saved > 5_000) {
             p.setMediaItem(buildItem(uri, false), saved)
-            Toast.makeText(this, "Resuming from ${ResumeStore.fmt(saved)}", Toast.LENGTH_SHORT).show()
+            // the video does not start at 0:00 on purpose (page position / last watched spot) - one tap to start over
+            Snackbar.make(findViewById(android.R.id.content), "Continuing from ${ResumeStore.fmt(saved)}", 7000)
+                .setAction("Start over") { player?.seekTo(0); ResumeStore.clear(uri) }
+                .show()
         } else {
             p.setMediaItem(buildItem(uri, false))
         }
@@ -353,7 +359,7 @@ class PlayerActivity : AppCompatActivity() {
         val p = player ?: return
         val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + ms).coerceIn(0L, dur))
-        fx(if (ms < 0) "◀◀  ${-ms / 1000} s" else "${ms / 1000} s  ▶▶")
+        fx(if (ms < 0) "\u25C0\u25C0  ${-ms / 1000} s" else "${ms / 1000} s  \u25B6\u25B6")
         updateProgress()
     }
 
@@ -427,7 +433,7 @@ class PlayerActivity : AppCompatActivity() {
                 // behind the live edge? show how far, tap to jump to live
                 val behind = p.currentLiveOffset
                 val atEdge = behind != C.TIME_UNSET && behind < 8_000
-                tvDur.text = if (atEdge) "● LIVE" else "LIVE • -" + ResumeStore.fmt(if (behind == C.TIME_UNSET) 0 else behind)
+                tvDur.text = if (atEdge) "\u25CF LIVE" else "LIVE \u2022 -" + ResumeStore.fmt(if (behind == C.TIME_UNSET) 0 else behind)
                 tvDur.setTextColor(if (atEdge) 0xFFFF4D4D.toInt() else 0xFFFFFFFF.toInt())
                 tvDur.setOnClickListener { p.seekToDefaultPosition(); p.play() }
             } else {
@@ -487,9 +493,9 @@ class PlayerActivity : AppCompatActivity() {
             e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
         when {
             // address has no ".m3u8" but is a playlist: retry once as HLS
-            unrecognized && !triedHls && !looksHls(currentUri) -> {
+            unrecognized && !triedHls && !looksHls(srcUri) -> {
                 triedHls = true
-                p.setMediaItem(buildItem(currentUri, true))
+                p.setMediaItem(buildItem(srcUri, true))
                 p.prepare()
                 p.play()
             }
@@ -690,7 +696,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         groups.forEach { g ->
             for (i in 0 until g.length) {
-                val label = trackLabel(g.getTrackFormat(i), labels.size + 1) + if (g.isTrackSelected(i)) "  ✓" else ""
+                val label = trackLabel(g.getTrackFormat(i), labels.size + 1) + if (g.isTrackSelected(i)) "  \u2713" else ""
                 labels.add(label)
                 actions.add {
                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -701,7 +707,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         if (type == C.TRACK_TYPE_TEXT) {
-            labels.add("Load subtitle file…")
+            labels.add("Load subtitle file\u2026")
             actions.add { subPicker.launch(arrayOf("*/*")) }
         }
         if (labels.isEmpty()) {

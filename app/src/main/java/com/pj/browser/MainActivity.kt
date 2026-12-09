@@ -1369,7 +1369,7 @@ class MainActivity : AppCompatActivity() {
                 .putExtra("uri", info.src).putExtra("kind", MediaKind.VIDEO.name).putExtra("title", info.title)
                 .putExtra("referer", info.ref ?: tab.url).putExtra("ua", tab.webView.settings.userAgentString)
                 .putExtra("cookie", CookieManager.getInstance().getCookie(info.src))
-                .putExtra("start", info.posMs)
+                .putExtra("start", if (info.posMs >= 3000) info.posMs else -1L)
         )
     }
 
