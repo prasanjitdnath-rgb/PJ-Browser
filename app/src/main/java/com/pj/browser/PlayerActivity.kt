@@ -129,7 +129,7 @@ class PlayerActivity : AppCompatActivity() {
             held = true
             prevSpeed = speed
             p.playbackParameters = PlaybackParameters(Prefs.holdSpeed)
-            holdBadge.text = "${Prefs.fmt(Prefs.holdSpeed)}x \u25B6\u25B6"
+            holdBadge.text = "${Prefs.fmt(Prefs.holdSpeed)}x ▶▶"
             holdBadge.visibility = View.VISIBLE
         }
     }
@@ -353,7 +353,7 @@ class PlayerActivity : AppCompatActivity() {
         val p = player ?: return
         val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + ms).coerceIn(0L, dur))
-        fx(if (ms < 0) "\u25C0\u25C0  ${-ms / 1000} s" else "${ms / 1000} s  \u25B6\u25B6")
+        fx(if (ms < 0) "◀◀  ${-ms / 1000} s" else "${ms / 1000} s  ▶▶")
         updateProgress()
     }
 
@@ -427,7 +427,7 @@ class PlayerActivity : AppCompatActivity() {
                 // behind the live edge? show how far, tap to jump to live
                 val behind = p.currentLiveOffset
                 val atEdge = behind != C.TIME_UNSET && behind < 8_000
-                tvDur.text = if (atEdge) "\u25CF LIVE" else "LIVE \u2022 -" + ResumeStore.fmt(if (behind == C.TIME_UNSET) 0 else behind)
+                tvDur.text = if (atEdge) "● LIVE" else "LIVE • -" + ResumeStore.fmt(if (behind == C.TIME_UNSET) 0 else behind)
                 tvDur.setTextColor(if (atEdge) 0xFFFF4D4D.toInt() else 0xFFFFFFFF.toInt())
                 tvDur.setOnClickListener { p.seekToDefaultPosition(); p.play() }
             } else {
@@ -487,9 +487,9 @@ class PlayerActivity : AppCompatActivity() {
             e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
         when {
             // address has no ".m3u8" but is a playlist: retry once as HLS
-            unrecognized && !triedHls && !looksHls(uri) -> {
+            unrecognized && !triedHls && !looksHls(currentUri) -> {
                 triedHls = true
-                p.setMediaItem(buildItem(uri, true))
+                p.setMediaItem(buildItem(currentUri, true))
                 p.prepare()
                 p.play()
             }
@@ -690,7 +690,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         groups.forEach { g ->
             for (i in 0 until g.length) {
-                val label = trackLabel(g.getTrackFormat(i), labels.size + 1) + if (g.isTrackSelected(i)) "  \u2713" else ""
+                val label = trackLabel(g.getTrackFormat(i), labels.size + 1) + if (g.isTrackSelected(i)) "  ✓" else ""
                 labels.add(label)
                 actions.add {
                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -701,7 +701,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         if (type == C.TRACK_TYPE_TEXT) {
-            labels.add("Load subtitle file\u2026")
+            labels.add("Load subtitle file…")
             actions.add { subPicker.launch(arrayOf("*/*")) }
         }
         if (labels.isEmpty()) {
