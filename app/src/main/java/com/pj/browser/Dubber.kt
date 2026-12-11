@@ -161,12 +161,13 @@ class Dubber(
         }, 9000)
     }
 
-    private fun fail(link: Link, reason: String, hard: Boolean, retryLegacy: Boolean) {
+    private fun fail(link: Link, reason: String, hard: Boolean, retryLegacy: Boolean, retryVersion: Boolean = false) {
         if (!running || cur !== link || link.dead) return
         link.close()
         cur = null
-        if (retryLegacy && !link.legacy) { // same provider, older message layout
-            val again = makeLink(link.p, link.idx, true)
+        if ((retryLegacy && !link.legacy) || (retryVersion && link.version < 1)) { // same provider: older layout / other API version
+            val again = makeLink(link.p, link.idx, link.legacy || retryLegacy)
+            again.version = if (retryVersion) link.version + 1 else link.version
             cur = again
             val gen = ++connectGen
             again.open()
@@ -372,6 +373,7 @@ class Dubber(
         @Volatile var ready = false
         @Volatile var dead = false
         @Volatile var legacy = false
+        @Volatile var version = 0   // 0 = v1beta, 1 = v1alpha (Gemini)
         private var ws: WebSocket? = null
 
         abstract fun url(): String
@@ -394,8 +396,8 @@ class Dubber(
             }
         }
 
-        fun failSoon(reason: String, hard: Boolean, retryLegacy: Boolean = false) {
-            eng.post { fail(this, reason, hard, retryLegacy) }
+        fun failSoon(reason: String, hard: Boolean, retryLegacy: Boolean = false, retryVersion: Boolean = false) {
+            eng.post { fail(this, reason, hard, retryLegacy, retryVersion) }
         }
 
         fun open() {
@@ -427,12 +429,12 @@ class Dubber(
                     val hard = code in 400..499 && code != 429
                     val why = when {
                         code == 401 || code == 403 -> "API key rejected (HTTP $code)"
-                        code == 404 -> "model or address not found (HTTP 404)"
+                        code == 404 -> "server address not found (HTTP 404) - clear the address field to use the default"
                         code == 429 -> "rate limit or quota reached"
                         code > 0 -> "server error (HTTP $code)"
                         else -> "cannot connect (${t.message ?: t.javaClass.simpleName})"
                     }
-                    failSoon(why, hard)
+                    failSoon(why, hard, retryVersion = code == 404 && this@Link is GeminiLink)
                 }
             })
         }
@@ -533,12 +535,8 @@ class Dubber(
     private inner class GeminiLink(p: StsProvider, idx: Int) : Link(p, idx) {
         override val inRate = 16000
         override val chunkMs = 100
-        override fun url(): String {
-            val base = p.url.trim().ifEmpty {
-                "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-            }
-            return base + (if (base.contains('?')) "&" else "?") + "key=" + p.apiKey
-        }
+        override fun url(): String =
+            GeminiUrl.build(p.url, if (version == 0) "v1beta" else "v1alpha") + "?key=" + p.apiKey
         override fun onOpenSend(w: WebSocket) {
             val setup = JSONObject()
                 .put("model", "models/" + p.model.removePrefix("models/"))

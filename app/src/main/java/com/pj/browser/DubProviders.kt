@@ -9,7 +9,7 @@ import java.util.UUID
 enum class StsType(val label: String, val defaultModel: String, val modelHint: String) {
     OPENAI_TRANSLATE("OpenAI Realtime Translation", "gpt-realtime-translate", "gpt-realtime-translate"),
     OPENAI_REALTIME("OpenAI-style Realtime (voice model)", "gpt-realtime-2.1", "gpt-realtime-2.1  (also xAI / Azure style servers: set the address)"),
-    GEMINI_LIVE("Google Gemini Live", "gemini-3.8-live", "gemini-3.8-live");
+    GEMINI_LIVE("Google Gemini Live", "gemini-4-live", "gemini-4-live  (or gemini-3.8-live)");
 
     /** Languages the service can speak. OpenAI's dedicated translator has a fixed list (no Bengali); the others follow instructions. */
     fun supports(lang: String): Boolean = when (this) {
@@ -70,4 +70,31 @@ object DubProviders {
     fun active(lang: String): List<StsProvider> = list().filter { it.enabled && it.apiKey.isNotBlank() && it.type.supports(lang) }
 
     fun hasAny(): Boolean = list().any { it.enabled && it.apiKey.isNotBlank() }
+}
+
+
+/** Builds the Gemini Live WebSocket address from whatever the user typed (nothing, a host, a half address, a full address). */
+object GeminiUrl {
+    private const val HOST = "generativelanguage.googleapis.com"
+
+    /** [version] is "v1beta" (standard) or "v1alpha" (tried when the first answers 404). */
+    fun build(raw: String, version: String): String {
+        var u = raw.trim().substringBefore('?').trimEnd('/')
+        if (u.isEmpty()) return std(HOST, version)
+        u = u.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        if (!u.startsWith("ws://") && !u.startsWith("wss://")) u = "wss://" + u.removePrefix("//")
+        val rest = u.substringAfter("://")
+        val host = rest.substringBefore('/')
+        val path = rest.substringAfter('/', "")
+        return if (path.contains("BidiGenerateContent")) {
+            // a complete address: only swap the API version when we are retrying with another one
+            val swapped = path.replace(Regex("\\.v1(alpha|beta)?\\."), ".$version.")
+            u.substringBefore("://") + "://" + host + "/" + swapped
+        } else {
+            std(host, version) // "wss://generativelanguage.googleapis.com", ".../ws", ".../ws/..." and similar half addresses
+        }
+    }
+
+    private fun std(host: String, version: String) =
+        "wss://$host/ws/google.ai.generativelanguage.$version.GenerativeService.BidiGenerateContent"
 }

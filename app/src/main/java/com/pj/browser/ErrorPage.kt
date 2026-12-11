@@ -123,7 +123,7 @@ a.main-btn{color:#fff;background:linear-gradient(135deg,var(--acc),var(--acc2));
     <a class="btn" href="pj://back">Go back</a>
     <a class="btn" href="pj://home">Home</a>
   </div>
-  <div class="tip">Still stuck? Open the menu and use <b>Force go back</b>.</div>
+  <div class="tip">Still stuck? Press <b>Back twice quickly</b> to leave this page.</div>
 </main>
 <script>
 (function(){

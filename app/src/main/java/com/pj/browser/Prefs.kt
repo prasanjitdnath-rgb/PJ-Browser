@@ -80,6 +80,8 @@ object Prefs {
     val autoAudio: Boolean get() = bool("auto_audio", true)
     val autoSkip: Boolean get() = bool("auto_skip", true)
 
+    val restoreSession: Boolean get() = bool("restore_session", true)
+
     // password manager
     val savePasswords: Boolean get() = bool("save_passwords", true)
     val authFill: Boolean get() = bool("auth_fill", true)

@@ -27,6 +27,15 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.10.0
+- **Quick double Back = Force go back** - press Back (button or gesture) twice within a second to leave a stuck or ad page; the menu entry is gone. *Browser Settings* is now just "Browser Settings".
+- **Gemini Live fix** - the HTTP 404 came from an incomplete WebSocket address. Any address (empty, host only, half or full) is now completed to the official `.../ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, `v1alpha` is tried automatically on a 404, and the default model is `gemini-4-live`.
+- **Continue where I left off** - all tabs, their back/forward history, desktop mode, the tab pictures and the active tab are saved and restored like Chrome (Settings -> Startup). Private tabs are never saved.
+- **Faster pages and smoother video** - sites are looked up in advance (also the sites a page links to); PJ Player uses OkHttp (HTTP/2, shared connections, the app's DNS), a disk cache for plain video files, a bigger buffer and more careful quality switching.
+- **Play-after-download fallback** - if a site does not allow PJ Player to stream its video, the video is downloaded in the background and the copy is played; videos you already downloaded with Media Download are played from the downloaded file.
+- **About** - owner entry (Prasanjit Debnath (PJ)) with his Facebook page.
+- **Complete project** - includes the Gradle wrapper (`gradlew`, Gradle 8.7), `.gitignore` and the GitHub Actions build.
+
 ## What's new in 1.9.0
 - **Speech-to-speech dubbing (STS)** - live dubbing now streams the video's sound to real-time voice AIs (OpenAI Realtime Translation, OpenAI-style Realtime models, Google Gemini Live) and plays the translated Hindi / Bengali voice. Add, edit and remove providers, set their priority, and if one fails the next one takes over (Settings -> Live dubbing -> Dubbing providers). API keys are stored encrypted. The old Whisper + translate + text-to-speech chain is gone.
 - **YouTube ads** - the ad speed now follows the downloaded data (no more jumping to the end, which left the next video stuck on slow connections), YouTube is left alone by the ad blocker, and skip scanning is lighter.
@@ -125,10 +134,12 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 
 **Android Studio:** open this folder → let Gradle sync → Run ▶ (JDK 17, Android SDK 34).
 
-**Command line:** `gradle wrapper --gradle-version 8.7` once, then `./gradlew assembleDebug`
+**Command line:** `./gradlew assembleDebug` (the Gradle 8.7 wrapper is included)
 → `app/build/outputs/apk/debug/app-debug.apk`
 
-**GitHub:** push this repo; the workflow in `.github/workflows/build.yml` builds the APK on every push
+**GitHub:** push this repo; the workflow in `.github/workflows/build.yml` builds the APK on every push and uploads it as the `PJ-Browser-debug-apk` artifact
+
+Credits: the strong ad blocker's server list is from StevenBlack/hosts (MIT licence).
 (Actions → latest run → *Artifacts* → `PJ-Browser-debug-apk`).
 
 ```bash

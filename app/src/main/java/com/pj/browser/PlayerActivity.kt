@@ -47,6 +47,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -203,16 +210,37 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         intent.getStringExtra("cookie")?.let { if (it.isNotBlank()) headers["Cookie"] = it }
-        val http = DefaultHttpDataSource.Factory()
+        // Fast, steady network stack: OkHttp (HTTP/2, shared connections, the app's DNS), a disk cache for plain files and
+        // a bigger, more careful buffer so playback does not stall.
+        val client = Http.base.newBuilder()
+            .dns(DnsManager.okDns)
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)      // http -> https redirects are common on video hosts
+            .build()
+        val ok = OkHttpDataSource.Factory(client)
             .setDefaultRequestProperties(headers)
-            .setAllowCrossProtocolRedirects(true)   // http -> https redirects are common on video hosts
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
             .apply { intent.getStringExtra("ua")?.let { setUserAgent(it) } }
-        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+        val upstream: DataSource.Factory = DefaultDataSource.Factory(this, ok)
+        val cache = if (uri.startsWith("http") && mimeFor(uri) == null) PlayerCache.get(this) else null // never cache live playlists
+        val dataSource: DataSource.Factory = if (cache != null)
+            CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        else upstream
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(25_000, 60_000, 1_500, 4_000)   // start quickly, keep up to a minute buffered, resume after 4 s
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(20_000, true)
+            .build()
+        val selector = DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(15_000, 10_000, 25_000, 0.7f)) // switch down early, up carefully
+        val factory = DefaultMediaSourceFactory(dataSource)
         val p = ExoPlayer.Builder(this)
             .setRenderersFactory(DubRenderersFactory(this, dubTap))
             .setMediaSourceFactory(factory)
+            .setLoadControl(loadControl)
+            .setTrackSelector(selector)
+            .setBandwidthMeter(DefaultBandwidthMeter.getSingletonInstance(this))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -222,14 +250,18 @@ class PlayerActivity : AppCompatActivity() {
 
         val start = intent.getLongExtra("start", -1L)
         val saved = if (start >= 0) start else if (Prefs.resume) ResumeStore.get(uri) else null
+        // already downloaded with Media Download? then play that copy (always works, no streaming restrictions)
+        val localCopy = DownloadEngine.taskFor(uri)?.takeIf { it.state == DlState.DONE && !it.savedUri.isNullOrEmpty() && readable(it.savedUri!!) }
+        val playUri = localCopy?.savedUri ?: uri
+        if (localCopy != null) Toast.makeText(this, "Playing your downloaded copy", Toast.LENGTH_SHORT).show()
         if (saved != null && saved > 5_000) {
-            p.setMediaItem(buildItem(uri, null), saved)
+            p.setMediaItem(buildItem(playUri, null), saved)
             // the video does not start at 0:00 on purpose (page position / last watched spot) - one tap to start over
             Snackbar.make(findViewById(android.R.id.content), "Continuing from ${ResumeStore.fmt(saved)}", 7000)
                 .setAction("Start over") { player?.seekTo(0); ResumeStore.clear(uri) }
                 .show()
         } else {
-            p.setMediaItem(buildItem(uri, null))
+            p.setMediaItem(buildItem(playUri, null))
         }
         errorBox = findViewById(R.id.errorBox)
         errorText = findViewById(R.id.errorText)
@@ -493,6 +525,7 @@ class PlayerActivity : AppCompatActivity() {
         val p = player ?: return
         errorBox?.visibility = View.GONE
         retries = 0
+        dlTaskId = -1L   // a new attempt may stream again and use the download fallback again if needed
         p.seekToDefaultPosition()
         p.prepare()
         p.play()
@@ -523,7 +556,64 @@ class PlayerActivity : AppCompatActivity() {
             handler.postDelayed({ player?.let { it.prepare(); it.play() } }, 1000L * retries)
             return
         }
+        if (startDownloadFallback()) return
         showError("Couldn't play this video")
+    }
+
+    // ------------------------------------------------------------------ "download it, then play it"
+
+    private fun readable(u: String): Boolean = try {
+        val x = Uri.parse(u)
+        if (x.scheme == "file") java.io.File(x.path ?: "").exists() else { contentResolver.openAssetFileDescriptor(x, "r")?.close(); true }
+    } catch (_: Exception) {
+        false
+    }
+
+    private var dlTaskId = -1L
+
+    /**
+     * Some sites do not allow their video to be streamed outside the page (links tied to the page, cookies, special
+     * headers) but Media Download can still fetch it. When streaming fails, download it in the background and play the copy.
+     */
+    private fun startDownloadFallback(): Boolean {
+        if (dlTaskId >= 0 || !srcUri.startsWith("http")) return false
+        val kind = try { MediaKind.valueOf(intent.getStringExtra("kind") ?: "VIDEO") } catch (_: Exception) { MediaKind.VIDEO }
+        dlTaskId = DownloadEngine.enqueue(
+            srcUri, intent.getStringExtra("title"), kind,
+            intent.getStringExtra("referer"), intent.getStringExtra("ua"), intent.getStringExtra("cookie")
+        )
+        findViewById<View>(R.id.errorRetry).visibility = View.GONE
+        showError("This site does not allow direct streaming.\nDownloading it so it can play...")
+        handler.postDelayed(dlPoll, 700)
+        return true
+    }
+
+    private val dlPoll = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            val t = DownloadEngine.tasks.value.firstOrNull { it.id == dlTaskId } ?: return
+            when {
+                t.state == DlState.DONE && !t.savedUri.isNullOrEmpty() -> {
+                    findViewById<View>(R.id.errorRetry).visibility = View.VISIBLE
+                    errorBox?.visibility = View.GONE
+                    retries = 0
+                    p.setMediaItem(MediaItem.fromUri(Uri.parse(t.savedUri)))
+                    p.prepare()
+                    p.play()
+                    Toast.makeText(this@PlayerActivity, "Playing the downloaded copy", Toast.LENGTH_SHORT).show()
+                }
+                t.state == DlState.FAILED || t.state == DlState.CANCELED || t.note?.contains("live", ignoreCase = true) == true -> {
+                    if (t.note?.contains("live", ignoreCase = true) == true) DownloadEngine.remove(t.id, true)
+                    findViewById<View>(R.id.errorRetry).visibility = View.VISIBLE
+                    showError("Couldn't play this video")
+                }
+                else -> {
+                    val pct = if (t.total > 0) " " + (t.downloaded * 100 / t.total).coerceIn(0, 100) + "%" else ""
+                    errorText?.text = "This site does not allow direct streaming.\nDownloading it so it can play...$pct"
+                    handler.postDelayed(this, 700)
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ live dubbing

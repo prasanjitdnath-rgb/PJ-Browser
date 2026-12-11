@@ -36,15 +36,14 @@ jobs:
             platforms;android-34
             build-tools;34.0.0
 
-      # The repo has no gradlew / gradle-wrapper.jar, so install Gradle directly.
-      # Version matches gradle/wrapper/gradle-wrapper.properties (8.7).
-      - name: Set up Gradle 8.7
+      # Caches Gradle downloads between runs (uses the project's Gradle wrapper, Gradle 8.7)
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
 
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

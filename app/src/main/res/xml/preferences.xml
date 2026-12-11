@@ -192,6 +192,14 @@
             app:title="Download location" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Startup">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="restore_session"
+            app:summary="Reopen all tabs (with their history) and the active tab the way you left them"
+            app:title="Continue where I left off" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Passwords">
         <SwitchPreferenceCompat
             app:defaultValue="true"
@@ -276,6 +284,15 @@
             app:key="version"
             app:selectable="false"
             app:title="PJ Browser" />
+        <Preference
+            app:key="owner"
+            app:selectable="false"
+            app:summary="Prasanjit Debnath (PJ)"
+            app:title="Owner" />
+        <Preference
+            app:key="owner_fb"
+            app:summary="https://www.facebook.com/share/1DYyXnhiNJ/"
+            app:title="Facebook" />
         <Preference
             app:key="reset_settings"
             app:summary="Restore every option to its default"

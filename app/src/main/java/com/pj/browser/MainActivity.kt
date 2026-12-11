@@ -219,17 +219,32 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val tab = current
+                // Back pressed twice within a second (button or gesture) = "force go back": leaves stuck / ad pages
+                val now = android.os.SystemClock.uptimeMillis()
+                val quick = now - lastBackPress < 1000
+                lastBackPress = now
                 when {
                     tabSwitcher.visibility == View.VISIBLE -> closeTabSwitcher()
                     customView != null -> hideCustomView()
-                    tab != null && tab.webView.canGoBack() -> smartBack(tab)
+                    tab != null && tab.webView.canGoBack() -> if (quick) forceBack(tab) else smartBack(tab)
                     tabs.size > 1 && tab != null -> closeTab(tab)
                     else -> finish()
                 }
             }
         })
 
-        createTab(intent?.data?.toString() ?: Prefs.home)
+        val launchUrl = intent?.data?.toString()
+        val previous = if (Prefs.restoreSession && !Prefs.clearOnExit) SessionStore.load(this) else null
+        if (previous != null) {
+            // continue where the browser was left: all tabs, the active one and each tab's history
+            restoringSession = true
+            previous.tabs.forEach { createTab(it.url, saved = it) }
+            restoringSession = false
+            switchTo(tabs[previous.current.coerceIn(0, tabs.size - 1)])
+            if (launchUrl != null) createTab(launchUrl)
+        } else {
+            createTab(launchUrl ?: Prefs.home)
+        }
         applyFullscreen()
     }
 
@@ -244,6 +259,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        handler.removeCallbacks(saveRun)
+        saveSessionNow()
         if (Prefs.bgPlay) {
             // keep the page alive; the foreground service + notification keep audio/video playing
             if (!internalNav) {
@@ -297,6 +314,7 @@ class MainActivity : AppCompatActivity() {
     private fun isHomeUrl(u: String) = u == HOME || u.startsWith("data:text/html")
 
     private fun loadUrlOrHome(wv: WebView, url: String) {
+        if (url.startsWith("http")) NetBoost.prewarm(hostOf(url))
         tabs.firstOrNull { it.webView === wv }?.gesture?.add(stripHash(url))
         if (url == HOME) wv.loadDataWithBaseURL(HOME, HomePage.render(this), "text/html", "utf-8", HOME)
         else wv.loadUrl(url)
@@ -367,6 +385,7 @@ class MainActivity : AppCompatActivity() {
         BgPlay.query = null
         BgPlay.command = null
         if (isFinishing && Prefs.clearOnExit) {
+            SessionStore.clear(this)
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
             history.clear()
@@ -394,7 +413,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createTab(url: String, incognito: Boolean = false, popup: android.os.Message? = null, opener: Tab? = null): Tab {
+    private fun createTab(url: String, incognito: Boolean = false, popup: android.os.Message? = null, opener: Tab? = null, saved: SavedTab? = null): Tab {
         val wv = PJWebView(this)
         val tab = Tab(wv, incognito)
         wv.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -554,6 +573,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab.url = url
                 tab.pageHost = hostOf(url)
+                NetBoost.prewarm(tab.pageHost)
                 tab.loading = true
                 synchronized(tab.media) { tab.media.clear() }
                 // text first: hold network images back until the page is mostly loaded
@@ -565,6 +585,8 @@ class MainActivity : AppCompatActivity() {
                 tab.url = url
                 tab.loading = false
                 passFlow.pageFinished(tab)
+                scheduleSessionSave()
+                NetBoost.prewarmLinks(view)
                 if (url.startsWith("https://accounts.google.com/gsi/transform") && tab.opener == null) {
                     // this helper page only works inside a sign-in pop-up; if it ended up alone, don't leave the user stranded
                     handler.postDelayed({
@@ -660,7 +682,18 @@ class MainActivity : AppCompatActivity() {
 
         tabs.add(tab)
         tab.opener = opener
+        if (saved != null) {
+            // a tab from the previous session: it keeps its title / picture and loads (with its history) when it is first shown
+            tab.pendingRestore = saved
+            tab.title = saved.title
+            tab.url = saved.url
+            tab.desktop = saved.desktop
+            tab.thumb = saved.thumb
+            if (saved.desktop) wv.settings.userAgentString = DESKTOP_UA
+            return tab
+        }
         switchTo(tab)
+        scheduleSessionSave()
         if (popup != null) {
             (popup.obj as android.webkit.WebView.WebViewTransport).webView = wv
             popup.sendToTarget()
@@ -746,6 +779,12 @@ class MainActivity : AppCompatActivity() {
         tab.webView.bringToFront()
         tabs.forEach { if (it !== tab && it.keepAlive) it.webView.visibility = View.INVISIBLE }
         tab.webView.onResume()
+        tab.pendingRestore?.let { st ->
+            tab.pendingRestore = null
+            val restored = st.state != null && try { tab.webView.restoreState(st.state) != null } catch (_: Throwable) { false }
+            if (!restored) loadUrlOrHome(tab.webView, if (st.url.isBlank()) Prefs.home else st.url)
+        }
+        scheduleSessionSave()
         progress.visibility = View.GONE
         updateUi()
     }
@@ -759,6 +798,7 @@ class MainActivity : AppCompatActivity() {
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
         tab.scriptHandler?.remove()
         tab.webView.destroy()
+        scheduleSessionSave()
         tabs.forEach { if (it.opener === tab) it.opener = null }
         val back = tab.opener?.takeIf { tabs.contains(it) }
         if (tabs.isEmpty()) createTab(Prefs.home)
@@ -771,6 +811,21 @@ class MainActivity : AppCompatActivity() {
         tab.webView.goBack()
     }
 
+    private var restoringSession = false
+    private val saveRun = Runnable { saveSessionNow() }
+
+    private fun scheduleSessionSave() {
+        if (restoringSession) return
+        handler.removeCallbacks(saveRun)
+        handler.postDelayed(saveRun, 3000)
+    }
+
+    private fun saveSessionNow() {
+        if (restoringSession || !Prefs.restoreSession || Prefs.clearOnExit || tabs.isEmpty()) return
+        SessionStore.save(this, tabs, current)
+    }
+
+    private var lastBackPress = 0L
     private var backAt = 0L
     private var backFrom = ""
 
@@ -1008,7 +1063,6 @@ class MainActivity : AppCompatActivity() {
         circle(R.drawable.ic_download, "Download media") { openMediaSheet() }
         circle(R.drawable.ic_refresh, "Refresh") { tab.webView.reload() }
 
-        row(R.drawable.ic_arrow_back, "Force go back (stuck / ad page)") { forceBack(tab) }
         row(R.drawable.ic_add_box, "New tab") { createTab(Prefs.home) }
         row(R.drawable.ic_incognito, "New private tab") { createTab(Prefs.home, true) }
         divider()
@@ -1051,7 +1105,7 @@ class MainActivity : AppCompatActivity() {
             tab.webView.reload()
         }
         divider()
-        row(R.drawable.ic_settings, "Browser Settings (ad skip rules, passwords...)") { startInternal(Intent(this, SettingsActivity::class.java)) }
+        row(R.drawable.ic_settings, "Browser Settings") { startInternal(Intent(this, SettingsActivity::class.java)) }
 
         popup.showAsDropDown(anchor, 0, 0, Gravity.END)
     }

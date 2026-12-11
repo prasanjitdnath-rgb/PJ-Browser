@@ -127,6 +127,16 @@ class SettingsActivity : AppCompatActivity() {
             val ctx = requireContext()
             val version = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { "" }
             findPreference<Preference>("version")?.summary = "Version $version"
+            findPreference<Preference>("owner_fb")?.setOnPreferenceClickListener {
+                val u = android.net.Uri.parse("https://www.facebook.com/share/1DYyXnhiNJ/")
+                try {
+                    // open it inside PJ Browser itself
+                    startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, u).setPackage(ctx.packageName))
+                } catch (_: Exception) {
+                    try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
+                }
+                true
+            }
         }
     }
 }
