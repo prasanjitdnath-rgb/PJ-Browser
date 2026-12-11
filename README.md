@@ -27,6 +27,14 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.9.0
+- **Speech-to-speech dubbing (STS)** - live dubbing now streams the video's sound to real-time voice AIs (OpenAI Realtime Translation, OpenAI-style Realtime models, Google Gemini Live) and plays the translated Hindi / Bengali voice. Add, edit and remove providers, set their priority, and if one fails the next one takes over (Settings -> Live dubbing -> Dubbing providers). API keys are stored encrypted. The old Whisper + translate + text-to-speech chain is gone.
+- **YouTube ads** - the ad speed now follows the downloaded data (no more jumping to the end, which left the next video stuck on slow connections), YouTube is left alone by the ad blocker, and skip scanning is lighter.
+- **Smarter auto-skip** - rules can now use text, CSS selector and image / icon keywords together; the clues are scored, so an icon must also sit over the video. The old text-only rules keep working.
+- **Built-in player** - plays more formats (HLS, DASH, Smooth Streaming, RTSP, RTMP, MP4 / MKV / WebM / TS / FLV, MP3 / AAC / FLAC / OGG / WAV ...), opens files and streams from other apps ("Open with"), shows an animated music visual for audio, and a single *Try again* button on errors.
+- **Floating video** - menu -> *Floating video*, or the small round button next to the play button: the video continues in a floating mini window while you browse.
+- **Cleaner menu** - auto-skip rules and passwords live in Browser Settings; the play button is just the play logo and stays for 5 seconds; ad blocker count and live-recording length setting removed.
+
 ## What's new in 1.8.0
 - **Stronger ad blocker with three levels** - *Strong* (about 88,000 known ad / tracker / malware servers, ad-looking third-party URLs, hidden ad boxes, click-jacking overlay removal, pop-up and redirect blocking), *Light* (partly off: only well-known ad servers) and *Off*. Any website can be switched off on its own (menu -> Ad blocker). The server list comes from StevenBlack/hosts (MIT licence).
 - **Player timeline starts at 0:00** - the seek-bar thumb now sits exactly at the beginning of the bar, and PJ Player starts at 0:00 unless you turn on *Continue from the web page position*.

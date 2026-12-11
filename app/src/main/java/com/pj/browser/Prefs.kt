@@ -68,7 +68,8 @@ object Prefs {
     val mediaOnlyWorking: Boolean get() = bool("media_only_working", true)
     val usePjPlayer: Boolean get() = bool("use_pj_player", false)   // web full-screen -> PJ Player (off unless the user turns it on)
     val continueWebPos: Boolean get() = bool("pj_continue_web", false) // open PJ Player at the web page's position instead of 0:00
-    val pjPlayButton: Boolean get() = bool("pj_play_btn", true)        // floating "Play in PJ Player" button
+    val pjPlayButton: Boolean get() = bool("pj_play_btn", true)        // floating play button
+    val pjFloatButton: Boolean get() = bool("pj_float_btn", true)      // floating-video (mini player) button
 
     // ad blocker: off / light (partly off) / strong; old on-off switch is migrated
     val adBlockMode: String get() {
@@ -83,15 +84,10 @@ object Prefs {
     val savePasswords: Boolean get() = bool("save_passwords", true)
     val authFill: Boolean get() = bool("auth_fill", true)
 
-    // live HLS recording length (minutes)
-    val liveRecordMinutes: Int get() = (str("live_record_min", "30").toIntOrNull() ?: 30).coerceIn(1, 360)
+    // live HLS recording stops when the stream ends (safety limit: 3 hours)
+    val liveRecordMinutes: Int get() = 180
 
     // live dubbing (built-in player)
-    val dubUrl: String get() = str("dub_api_url", "https://api.groq.com/openai/v1").trim().trimEnd('/')
-    val dubKey: String get() = str("dub_api_key", "").trim()
-    val dubSttModel: String get() = str("dub_stt_model", "whisper-large-v3-turbo").trim()
-    val dubTranslate: String get() = str("dub_translate", "mlkit")
-    val dubChatModel: String get() = str("dub_chat_model", "llama-3.3-70b-versatile").trim()
     val dubDuck: Float get() = (str("dub_duck", "20").toIntOrNull() ?: 20).coerceIn(0, 100) / 100f
     val resume: Boolean get() = bool("resume_playback", true)
     val holdEnabled: Boolean get() = bool("hold_speed_enabled", true)

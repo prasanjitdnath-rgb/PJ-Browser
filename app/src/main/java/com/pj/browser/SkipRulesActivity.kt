@@ -39,7 +39,10 @@ class SkipRulesActivity : AppCompatActivity() {
             val sel = EditText(ctx).apply {
                 setText(existing?.selector ?: ""); hint = "CSS selector  (optional, e.g. .skip-button)"; setSingleLine()
             }
-            box.addView(site); box.addView(text); box.addView(sel)
+            val img = EditText(ctx).apply {
+                setText(existing?.image ?: ""); hint = "Image / icon keyword  (optional, e.g. skip-ad  -  or  skipicon  for the \u25B6| symbol)"; setSingleLine()
+            }
+            box.addView(site); box.addView(text); box.addView(sel); box.addView(img)
             AlertDialog.Builder(ctx)
                 .setTitle(if (existing == null) "Add auto-skip rule" else "Edit auto-skip rule")
                 .setView(box)
@@ -48,10 +51,11 @@ class SkipRulesActivity : AppCompatActivity() {
                         .removePrefix("www.").substringBefore('/').ifEmpty { "*" }
                     val t = text.text.toString().trim()
                     val q = sel.text.toString().trim()
-                    if (t.isEmpty() && q.isEmpty()) {
-                        Toast.makeText(ctx, "Enter the button text or a CSS selector", Toast.LENGTH_SHORT).show()
+                    val im = img.text.toString().trim()
+                    if (t.isEmpty() && q.isEmpty() && im.isEmpty()) {
+                        Toast.makeText(ctx, "Enter the button text, a CSS selector or an image keyword", Toast.LENGTH_SHORT).show()
                     } else {
-                        onSaved(SkipRule(s, t, q, existing?.enabled ?: true))
+                        onSaved(SkipRule(s, t, q, im, existing?.enabled ?: true))
                     }
                 }
                 .setNegativeButton("Cancel", null).show()
@@ -116,6 +120,7 @@ class SkipRulesActivity : AppCompatActivity() {
             h.what.text = buildString {
                 if (r.text.isNotEmpty()) append("Button text: ").append(r.text)
                 if (r.selector.isNotEmpty()) { if (isNotEmpty()) append("\n"); append("Selector: ").append(r.selector) }
+                if (r.image.isNotEmpty()) { if (isNotEmpty()) append("\n"); append("Image: ").append(r.image) }
             }
             h.sw.setOnCheckedChangeListener(null)
             h.sw.isChecked = r.enabled

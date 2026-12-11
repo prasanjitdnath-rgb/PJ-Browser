@@ -116,7 +116,12 @@
             app:defaultValue="true"
             app:key="pj_play_btn"
             app:summary="Show a floating button on pages that have a playable video"
-            app:title="'Play in PJ Player' button" />
+            app:title="Play button on video pages" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="pj_float_btn"
+            app:summary="A second button that opens the video in a floating mini window"
+            app:title="Floating video button" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:key="pj_continue_web"
@@ -203,42 +208,11 @@
             app:title="Saved passwords" />
     </PreferenceCategory>
 
-    <PreferenceCategory app:title="Downloads">
-        <ListPreference
-            app:defaultValue="30"
-            app:entries="@array/live_names"
-            app:entryValues="@array/live_values"
-            app:key="live_record_min"
-            app:title="Live stream recording length"
-            app:useSimpleSummaryProvider="true" />
-    </PreferenceCategory>
-
     <PreferenceCategory app:title="Live dubbing (built-in player)">
-        <EditTextPreference
-            app:defaultValue="https://api.groq.com/openai/v1"
-            app:key="dub_api_url"
-            app:summary="Any Whisper-compatible service. Groq (default) or OpenAI: https://api.openai.com/v1. Audio pieces are sent to this service while dubbing is on."
-            app:title="Speech API address" />
-        <EditTextPreference
-            app:key="dub_api_key"
-            app:title="Speech API key" />
-        <EditTextPreference
-            app:defaultValue="whisper-large-v3-turbo"
-            app:key="dub_stt_model"
-            app:title="Speech model"
-            app:useSimpleSummaryProvider="true" />
-        <ListPreference
-            app:defaultValue="mlkit"
-            app:entries="@array/dub_translate_names"
-            app:entryValues="@array/dub_translate_values"
-            app:key="dub_translate"
-            app:title="Translation"
-            app:useSimpleSummaryProvider="true" />
-        <EditTextPreference
-            app:defaultValue="llama-3.3-70b-versatile"
-            app:key="dub_chat_model"
-            app:summary="Used for cloud translation, and as a backup if on-device translation fails"
-            app:title="Cloud translation model" />
+        <Preference
+            app:key="dub_providers"
+            app:summary="Speech-to-speech services (OpenAI Realtime, Gemini Live...): add, edit, remove and set the priority. If one fails the next one is used."
+            app:title="Dubbing providers" />
         <ListPreference
             app:defaultValue="20"
             app:entries="@array/dub_duck_names"

@@ -39,6 +39,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import com.google.android.material.snackbar.Snackbar
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
@@ -77,7 +78,9 @@ class PlayerActivity : AppCompatActivity() {
     private var rotMode = 0
     private var userRotated = false
     private var retries = 0
-    private var triedHls = false
+    private var typeTries = 0
+    private var pipOnStart = false
+    private var musicVisual: MusicVisualizerView? = null
     private var srcUri: String = ""
     private var errorBox: View? = null
     private var errorText: TextView? = null
@@ -153,7 +156,7 @@ class PlayerActivity : AppCompatActivity() {
         setupFullscreen()
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-        val uri = intent.getStringExtra("uri") ?: run { finish(); return }
+        val uri = intent.getStringExtra("uri") ?: intent.dataString ?: run { finish(); return }
         srcUri = uri
         val kind = intent.getStringExtra("kind") ?: "VIDEO"
         currentUri = uri
@@ -182,7 +185,13 @@ class PlayerActivity : AppCompatActivity() {
             findViewById<ImageView>(R.id.imageView).apply { visibility = View.VISIBLE; load(uri) }
             return
         }
-        if (kind == MediaKind.AUDIO.name) findViewById<View>(R.id.audioArt).visibility = View.VISIBLE
+        musicVisual = findViewById<MusicVisualizerView>(R.id.musicVisual).also {
+            it.levelSource = { dubTap.level }
+            it.playingSource = { player?.isPlaying == true }
+        }
+        pipOnStart = intent.getBooleanExtra("pip", false)
+        typeTries = if (looksHls(uri)) 1 else 0
+        if (kind == MediaKind.AUDIO.name) musicVisual?.visibility = View.VISIBLE
 
         // ---- ExoPlayer
         val headers = HashMap<String, String>()
@@ -214,18 +223,17 @@ class PlayerActivity : AppCompatActivity() {
         val start = intent.getLongExtra("start", -1L)
         val saved = if (start >= 0) start else if (Prefs.resume) ResumeStore.get(uri) else null
         if (saved != null && saved > 5_000) {
-            p.setMediaItem(buildItem(uri, false), saved)
+            p.setMediaItem(buildItem(uri, null), saved)
             // the video does not start at 0:00 on purpose (page position / last watched spot) - one tap to start over
             Snackbar.make(findViewById(android.R.id.content), "Continuing from ${ResumeStore.fmt(saved)}", 7000)
                 .setAction("Start over") { player?.seekTo(0); ResumeStore.clear(uri) }
                 .show()
         } else {
-            p.setMediaItem(buildItem(uri, false))
+            p.setMediaItem(buildItem(uri, null))
         }
         errorBox = findViewById(R.id.errorBox)
         errorText = findViewById(R.id.errorText)
         findViewById<View>(R.id.errorRetry).setOnClickListener { retryNow() }
-        findViewById<View>(R.id.errorClose).setOnClickListener { finish() }
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) dubber?.flush()
@@ -244,7 +252,14 @@ class PlayerActivity : AppCompatActivity() {
                 if (state == Player.STATE_READY) {
                     retries = 0
                     errorBox?.visibility = View.GONE
+                    if (pipOnStart) { pipOnStart = false; enterPip() }
                 }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                // sound only (music, podcasts, radio): show the animated music visual instead of a black screen
+                val audioOnly = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+                musicVisual?.let { if (audioOnly) it.visibility = View.VISIBLE else if (kind != MediaKind.AUDIO.name) it.visibility = View.GONE }
             }
 
             override fun onPlayerError(error: PlaybackException) = handleError(error)
@@ -452,9 +467,19 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun looksHls(u: String) = u.substringBefore('?').lowercase().endsWith(".m3u8") || u.contains(".m3u8", ignoreCase = true)
 
-    private fun buildItem(u: String, forceHls: Boolean): MediaItem {
+    private fun mimeFor(u: String): String? {
+        val l = u.substringBefore('?').lowercase()
+        return when {
+            looksHls(u) -> MimeTypes.APPLICATION_M3U8
+            l.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
+            l.endsWith(".ism") || l.endsWith(".isml") || l.endsWith("/manifest") -> MimeTypes.APPLICATION_SS
+            else -> null
+        }
+    }
+
+    private fun buildItem(u: String, forceMime: String?): MediaItem {
         val b = MediaItem.Builder().setUri(u)
-        if (forceHls || looksHls(u)) b.setMimeType(MimeTypes.APPLICATION_M3U8)
+        (forceMime ?: mimeFor(u))?.let { b.setMimeType(it) }
         return b.build()
     }
 
@@ -473,62 +498,46 @@ class PlayerActivity : AppCompatActivity() {
         p.play()
     }
 
+    /** Quietly retries (also with the other streaming formats); only if that fails a single "Try again" button is shown. */
     private fun handleError(e: PlaybackException) {
         val p = player ?: return
-        when (e.errorCode) {
-            // live stream: we fell behind what the server still has - jump back to the live edge
-            PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
-                p.seekToDefaultPosition()
-                p.prepare()
-                return
-            }
+        if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            p.seekToDefaultPosition()
+            p.prepare()
+            return
         }
-        val http = generateSequence(e.cause) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        val network = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-            e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-            (e.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED && http == null)
         val unrecognized = e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
             e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
             e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
             e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
-        when {
-            // address has no ".m3u8" but is a playlist: retry once as HLS
-            unrecognized && !triedHls && !looksHls(srcUri) -> {
-                triedHls = true
-                p.setMediaItem(buildItem(srcUri, true))
-                p.prepare()
-                p.play()
-            }
-            network && retries < 4 -> {
-                retries++
-                Toast.makeText(this, "Connection lost - reconnecting ($retries/4)...", Toast.LENGTH_SHORT).show()
-                handler.postDelayed({ player?.let { it.prepare(); it.play() } }, 1200L * retries)
-            }
-            http != null && (http.responseCode == 401 || http.responseCode == 403 || http.responseCode == 410) ->
-                showError("The website refused direct playback (HTTP ${http.responseCode}).\nThe link may have expired or needs you to be signed in. Go back to the page and play it again.")
-            http != null && http.responseCode == 404 ->
-                showError("This video is no longer available (HTTP 404).")
-            network -> showError("Could not reach the video server.\nCheck your connection and try again.")
-            e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED || e.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                e.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
-                showError("This phone cannot decode this video format.")
-            unrecognized -> showError("PJ Player does not recognise this video format.\nTry the page's own player or the download button.")
-            else -> showError("Playback failed (${e.errorCodeName}).")
+        val types = arrayOf(MimeTypes.APPLICATION_M3U8, MimeTypes.APPLICATION_MPD, MimeTypes.APPLICATION_SS)
+        if (unrecognized && typeTries < types.size) {
+            val mime = types[typeTries++]
+            p.setMediaItem(buildItem(srcUri, mime))
+            p.prepare()
+            p.play()
+            return
         }
+        if (retries < 2) {
+            retries++
+            handler.postDelayed({ player?.let { it.prepare(); it.play() } }, 1000L * retries)
+            return
+        }
+        showError("Couldn't play this video")
     }
 
     // ------------------------------------------------------------------ live dubbing
 
     private fun onDubClick(v: View) {
-        if (Prefs.dubKey.isBlank()) {
+        if (!DubProviders.hasAny()) {
             AlertDialog.Builder(this)
                 .setTitle("Set up live dubbing")
                 .setMessage(
-                    "Live dubbing turns the speech in this video into Hindi or Bengali while it plays.\n\n" +
-                        "It needs a speech-to-text API key (Groq or OpenAI style). Short pieces of the video's audio are sent to " +
-                        "that service while dubbing is on. Add the key in Settings > Live dubbing."
+                    "Live dubbing streams this video's sound to a speech-to-speech AI (OpenAI Realtime Translation, Gemini Live...) " +
+                        "and plays the translated Hindi or Bengali voice over it.\n\nAdd at least one provider with its API key. " +
+                        "While dubbing is on, the sound is sent to that service."
                 )
-                .setPositiveButton("Open settings") { _, _ -> startActivity(android.content.Intent(this, SettingsActivity::class.java)) }
+                .setPositiveButton("Add provider") { _, _ -> startActivity(android.content.Intent(this, DubProvidersActivity::class.java)) }
                 .setNegativeButton("Cancel", null)
                 .show()
             return
@@ -537,10 +546,12 @@ class PlayerActivity : AppCompatActivity() {
         pm.menu.add(0, 1, 1, "Dub to Hindi")
         pm.menu.add(0, 2, 2, "Dub to Bengali")
         if (dubber != null) pm.menu.add(0, 3, 3, "Turn dubbing off")
+        pm.menu.add(0, 4, 4, "Providers & priority...")
         pm.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> startDub("hi")
                 2 -> startDub("bn")
+                4 -> startActivity(android.content.Intent(this, DubProvidersActivity::class.java))
                 else -> stopDub()
             }
             true
@@ -549,6 +560,15 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun startDub(lang: String) {
+        if (DubProviders.active(lang).isEmpty()) {
+            Toast.makeText(
+                this,
+                if (lang == "bn") "No provider can speak Bengali yet - add Gemini Live or an OpenAI-style Realtime model" else "Add a speech-to-speech provider first",
+                Toast.LENGTH_LONG
+            ).show()
+            startActivity(android.content.Intent(this, DubProvidersActivity::class.java))
+            return
+        }
         dubber?.release()
         val d = Dubber(
             applicationContext, dubTap,

@@ -536,7 +536,7 @@ class MainActivity : AppCompatActivity() {
                     tab.gsiCookies = true
                     view.post { CookieManager.getInstance().setAcceptThirdPartyCookies(view, true) }
                 }
-                if (!request.isForMainFrame && AdBlocker.shouldBlock(request.url, tab.pageHost)) {
+                if (!request.isForMainFrame && AdBlocker.shouldBlock(request.url, tab.pageHost) && !AdBlocker.fromYoutube(request.requestHeaders["Referer"])) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 if (request.method == "GET") {
@@ -1032,6 +1032,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         row(R.drawable.ic_play, "Open video in PJ Player") { openVideoInPjPlayer(tab) }
+        row(R.drawable.ic_pip, "Floating video (mini player)") { openVideoInPjPlayer(tab, true) }
         row(R.drawable.ic_speed, "Video speed") { showSpeedDialog() }
         row(R.drawable.ic_desktop, "Desktop site", tab.desktop) {
             tab.desktop = !tab.desktop
@@ -1041,8 +1042,7 @@ class MainActivity : AppCompatActivity() {
         row(R.drawable.ic_fullscreen, "Full screen") { setFullscreenPref(true) }
         row(
             R.drawable.ic_shield,
-            "Ad blocker: " + when (AdBlocker.mode) { "strong" -> "Strong"; "light" -> "Light"; else -> "Off" } +
-                (if (AdBlocker.blocked.get() > 0) " (${AdBlocker.blocked.get()} blocked)" else ""),
+            "Ad blocker: " + when (AdBlocker.mode) { "strong" -> "Strong"; "light" -> "Light"; else -> "Off" },
             AdBlocker.enabled
         ) { showAdBlockDialog(tab) }
         row(R.drawable.ic_headset, "Background play", Prefs.bgPlay) {
@@ -1051,16 +1051,7 @@ class MainActivity : AppCompatActivity() {
             tab.webView.reload()
         }
         divider()
-        row(R.drawable.ic_add_box, "Add auto-skip rule for this site") {
-            val host = (Uri.parse(tab.url).host ?: "").removePrefix("www.")
-            SkipRulesActivity.showDialog(this, null, host) { r ->
-                SkipRules.save(SkipRules.list() + r)
-                tabs.forEach { applyTabSettings(it) }
-                Toast.makeText(this, "Rule added", Toast.LENGTH_SHORT).show()
-            }
-        }
-        row(R.drawable.ic_key, "Passwords") { startInternal(Intent(this, PasswordsActivity::class.java)) }
-        row(R.drawable.ic_settings, "Browser Settings") { startInternal(Intent(this, SettingsActivity::class.java)) }
+        row(R.drawable.ic_settings, "Browser Settings (ad skip rules, passwords...)") { startInternal(Intent(this, SettingsActivity::class.java)) }
 
         popup.showAsDropDown(anchor, 0, 0, Gravity.END)
     }
@@ -1375,7 +1366,7 @@ class MainActivity : AppCompatActivity() {
     private fun playableByPjPlayer(src: String): Boolean =
         src.startsWith("http", ignoreCase = true) && !src.substringBefore('?').lowercase().endsWith(".mpd")
 
-    private fun openInPjPlayer(tab: Tab, info: VideoInfo) {
+    private fun openInPjPlayer(tab: Tab, info: VideoInfo, pip: Boolean = false) {
         tab.webView.evaluateJavascript(Scripts.PAUSE_ALL, null)
         internalNav = true
         playerLauncher.launch(
@@ -1384,6 +1375,7 @@ class MainActivity : AppCompatActivity() {
                 .putExtra("referer", info.ref ?: tab.url).putExtra("ua", tab.webView.settings.userAgentString)
                 .putExtra("cookie", CookieManager.getInstance().getCookie(info.src))
                 .putExtra("start", if (Prefs.continueWebPos && info.posMs >= 3000) info.posMs else -1L)
+                .putExtra("pip", pip)
         )
     }
 
@@ -1422,43 +1414,47 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ floating "Play in PJ Player" button
 
-    private var pjChip: TextView? = null
+    private var pjChip: View? = null
     private var chipTab: Tab? = null
     private val hideChip = Runnable { pjChip?.let { if (it.visibility == View.VISIBLE) Anim.fadeOut(it, 160) } }
 
+    private fun roundButton(icon: Int, size: Int, color: Int, onClick: () -> Unit): ImageButton = ImageButton(this).apply {
+        setImageResource(icon)
+        imageTintList = ColorStateList.valueOf(Color.WHITE)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(size / 4), dp(size / 4), dp(size / 4), dp(size / 4))
+        background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(color) }
+        elevation = dp(8).toFloat()
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { topMargin = dp(10) }
+        Anim.press(this)
+        setOnClickListener { onClick() }
+    }
+
+    /** Two round, icon-only buttons (play / floating video) that appear for a few seconds when a page has a playable video. */
     private fun buildPlayChip() {
         val root = findViewById<View>(R.id.mainUi).parent as ViewGroup
-        val chip = TextView(this).apply {
-            text = "Play in PJ Player"
-            setTextColor(android.graphics.Color.WHITE)
-            textSize = 14f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            compoundDrawablePadding = dp(8)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
-            compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(18), dp(10))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xF01E6FE8.toInt())
-                cornerRadius = dp(26).toFloat()
-            }
-            elevation = dp(8).toFloat()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
-            Anim.press(this)
-            setOnClickListener {
-                handler.removeCallbacks(hideChip)
-                visibility = View.GONE
-                current?.let { openVideoInPjPlayer(it) }
-            }
+        }
+        box.addView(roundButton(R.drawable.ic_play, 54, 0xF01E6FE8.toInt()) {
+            handler.removeCallbacks(hideChip); box.visibility = View.GONE
+            current?.let { openVideoInPjPlayer(it, false) }
+        })
+        if (Prefs.pjFloatButton) {
+            box.addView(roundButton(R.drawable.ic_pip, 42, 0xE6222B3F.toInt()) {
+                handler.removeCallbacks(hideChip); box.visibility = View.GONE
+                current?.let { openVideoInPjPlayer(it, true) }
+            })
         }
         root.addView(
-            chip, 1,
+            box, 1,
             android.widget.FrameLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.BOTTOM or android.view.Gravity.END
-            ).apply { setMargins(0, 0, dp(16), dp(84)) }
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END
+            ).apply { setMargins(0, 0, dp(14), dp(80)) }
         )
-        pjChip = chip
+        pjChip = box
     }
 
     private fun playableCount(tab: Tab): Int {
@@ -1487,14 +1483,14 @@ class MainActivity : AppCompatActivity() {
             tab.chipSeen = n
             if (chip.visibility != View.VISIBLE) Anim.fadeIn(chip, 220, 0.8f)
             handler.removeCallbacks(hideChip)
-            handler.postDelayed(hideChip, 9000)
+            handler.postDelayed(hideChip, 5000)
         }
     }
 
-    private fun openVideoInPjPlayer(tab: Tab) {
+    private fun openVideoInPjPlayer(tab: Tab, pip: Boolean = false) {
         tab.webView.evaluateJavascript(Scripts.VIDEO_SRC) { raw ->
             val info = pickPjSource(tab, parseVideoInfo(raw)) ?: bestSniffedStream(tab)?.let { VideoInfo(it.url, 0L, tab.title, null) }
-            if (info != null) openInPjPlayer(tab, info)
+            if (info != null) openInPjPlayer(tab, info, pip)
             else Toast.makeText(
                 this, "This page's video uses a protected stream that PJ Player can't open. Try the download button or the site's own player.",
                 Toast.LENGTH_LONG

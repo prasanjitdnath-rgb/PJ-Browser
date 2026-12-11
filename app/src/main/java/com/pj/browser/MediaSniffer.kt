@@ -325,6 +325,7 @@ object Scripts {
       var nrm=function(x){ return (x||'').toLowerCase().replace(/[^\p{L}\p{N} ]/gu,' ').replace(/\s+/g,' ').trim(); };
       var host=location.hostname.toLowerCase();
       var CAND='button,[role=button],a,[tabindex],[class*=skip],[id*=skip],[aria-label*=skip i],[title*=skip i],span,div';
+      var ytHost=/(^|\.)(youtube|youtu)\./.test(host+'.');
       var shadows=[], tickN=0, tries=0, lastHit=0, lastSeen=0, lastNative=0;
       var vis=function(e){
         if(!e||!e.getBoundingClientRect||e.disabled) return false;
@@ -335,8 +336,24 @@ object Scripts {
       };
       var okText=function(t,w){ return t===w||t===w+' ad'||t===w+' ads'||t===w+' advertisement'; };
       var clickable=function(e){ return e.closest?(e.closest('button,a,[role=button]')||e):e; };
-      // simplest possible match: any visible element whose text (or aria-label) is "Skip" / "Skip ad(s)"
-      var findAll=function(root,wants,out){
+      // Smart matching: every candidate collects points from several independent clues and is clicked only when the
+      // total is convincing:  text/aria-label +3, CSS selector +3, image/icon +2, clickable +1, sits over the video +1.
+      var SKIPICON=/l8\.5[-,]?6.*v12.*h2V6/i;   // the material "skip next" glyph (triangle + bar)
+      var addC=function(map,el,pts,why){
+        if(!el) return;
+        var o=map.get(el); if(!o){ o={s:0,w:{}}; map.set(el,o); }
+        if(!o.w[why]){ o.w[why]=1; o.s+=pts; }
+      };
+      var isClick=function(e){ var t=e.tagName; return t==='BUTTON'||t==='A'||t==='INPUT'||(e.getAttribute&&(e.getAttribute('role')==='button'||e.hasAttribute('tabindex')||e.hasAttribute('onclick'))); };
+      var overVideo=function(e){
+        try{
+          var v=document.querySelector('video'); if(!v) return false;
+          var vr=v.getBoundingClientRect(), r=e.getBoundingClientRect();
+          var cx=r.left+r.width/2, cy=r.top+r.height/2;
+          return cx>vr.left&&cx<vr.right&&cy>vr.top+vr.height*0.35&&cy<vr.bottom&&r.width<vr.width*0.6;
+        }catch(x){ return false; }
+      };
+      var findText=function(root,wants,map){
         var q; try{ q=root.querySelectorAll(CAND); }catch(ex){ return; }
         for(var i=0;i<q.length;i++){
           var n=q[i], tg=n.tagName;
@@ -345,8 +362,25 @@ object Scripts {
           if(raw.length>24 && lab.length>24) continue;
           var t=raw.length<=24?nrm(raw):'', a=lab.length<=24?nrm(lab):'';
           for(var k=0;k<wants.length;k++){
-            if(okText(t,wants[k])||okText(a,wants[k])){ var c=clickable(n); if(out.indexOf(c)<0 && vis(c)) out.push(c); break; }
+            if(okText(t,wants[k])||okText(a,wants[k])){ addC(map,clickable(n),3,'text'); break; }
           }
+        }
+      };
+      // images, icons and background pictures: matched by keyword in src / alt / title / class / style, or by the skip-icon shape
+      var findImg=function(root,keys,icon,map){
+        var q; try{ q=root.querySelectorAll('img,svg,[style*="background"]'); }catch(ex){ return; }
+        var n=Math.min(q.length,400);
+        for(var i=0;i<n;i++){
+          var e=q[i];
+          var r=e.getBoundingClientRect(); if(r.width<4||r.height<4||r.width>160||r.height>160) continue;
+          var blob=((e.getAttribute('src')||'')+' '+(e.getAttribute('alt')||'')+' '+(e.getAttribute('title')||'')+' '+(e.getAttribute('aria-label')||'')+' '+(typeof e.className==='string'?e.className:'')+' '+(e.getAttribute('style')||'')).toLowerCase();
+          var hit=false;
+          for(var k=0;k<keys.length;k++){ if(keys[k]!=='skipicon'&&blob.indexOf(keys[k])>=0){ hit=true; break; } }
+          if(!hit&&icon&&e.tagName.toLowerCase()==='svg'){
+            var ps=e.querySelectorAll('path');
+            for(var j=0;j<ps.length&&j<6;j++){ if(SKIPICON.test(ps[j].getAttribute('d')||'')){ hit=true; break; } }
+          }
+          if(hit&&vis(e)) addC(map,clickable(e),2,'img');
         }
       };
       // synthetic touch + mouse + click sequence at the centre of the button
@@ -391,8 +425,8 @@ object Scripts {
       var tick=function(){
         tickN++;
         var vid=!!document.querySelector('video');
-        var rules=window.__pjSkipRules||[], wants=[], sels=[];
-        if(vid||/(^|\.)(youtube|youtu|dailymotion)\./.test(host+'.')) wants.push('skip');
+        var rules=window.__pjSkipRules||[], wants=[], sels=[], imgs=[], icon=false;
+        if(vid||ytHost||/(^|\.)dailymotion\./.test(host+'.')) wants.push('skip');
         for(var i=0;i<rules.length;i++){
           var r=rules[i]; if(r.on===false) continue;
           var site=(r.site||'*').toLowerCase();
@@ -400,36 +434,49 @@ object Scripts {
           if(site==='*' && !vid) continue;
           if(r.sel) sels.push(r.sel);
           var w=nrm(r.text); if(w && wants.indexOf(w)<0) wants.push(w);
+          if(r.img){ r.img.toLowerCase().split(/[,|]/).forEach(function(k){ k=k.trim(); if(k){ if(k==='skipicon') icon=true; else if(imgs.indexOf(k)<0) imgs.push(k); } }); }
         }
-        if(!wants.length&&!sels.length) return;
-        if(tickN%20===1){
+        if(!wants.length&&!sels.length&&!imgs.length&&!icon) return;
+        if(!ytHost&&tickN%20===1){
           shadows=[]; var all=document.querySelectorAll('*');
           for(var a=0;a<all.length&&shadows.length<60;a++){ if(all[a].shadowRoot) shadows.push(all[a].shadowRoot); }
         }
-        var roots=[document].concat(shadows), found=[];
+        var roots=[document].concat(shadows), map=new Map();
         for(var ri=0;ri<roots.length;ri++){
           for(var s=0;s<sels.length;s++){
-            try{ var q=roots[ri].querySelectorAll(sels[s]); for(var k=0;k<q.length;k++){ if(vis(q[k])&&found.indexOf(q[k])<0) found.push(q[k]); } }catch(ex){}
+            try{ var q=roots[ri].querySelectorAll(sels[s]); for(var k=0;k<q.length;k++) addC(map,q[k],3,'css'); }catch(ex){}
           }
-          if(wants.length) findAll(roots[ri],wants,found);
+          if(wants.length&&(!ytHost||tickN%4===0)) findText(roots[ri],wants,map);
+          if((imgs.length||icon)&&tickN%3===0) findImg(roots[ri],imgs,icon,map);
         }
+        var list=[];
+        map.forEach(function(o,el){
+          if(!vis(el)) return;
+          var sc=o.s+(isClick(el)?1:0);
+          var near=overVideo(el);
+          if(near) sc+=1;
+          if(o.w.img&&!o.w.text&&!o.w.css&&!near) return;   // an icon alone is not enough: it must sit over the video
+          if(sc>=3) list.push({el:el,sc:sc});
+        });
+        list.sort(function(a,b){ return b.sc-a.sc; });
         var now=Date.now();
-        if(!found.length){ if(now-lastSeen>2500) tries=0; return; }
+        if(!list.length){ if(now-lastSeen>2500) tries=0; return; }
         lastSeen=now;
         if(now-lastHit<800||tries>12) return;
         lastHit=now; tries++;
-        var e=found[0];
+        var e=list[0].el;
         press(e);
-        // still on screen after the first try -> the site ignores fake clicks, so send a real tap
+        // still on screen after a few tries -> the site ignores fake clicks, so send a real tap
         if(tries>=3 && now-lastNative>1200){ lastNative=now; nativeTap(e); }
       };
       // YouTube ad master plan (the ad stays visible, nothing is hidden):
-      //  1 mute  2 play at max speed  3 click "Skip" the moment it appears  4 no Skip button -> just finishes fast
-      //  5 last resort only if fast playback really stalls: jump near the end  6 give sound + speed back, make sure the video resumes
-      // Safety: only real ads are touched (short clips). A long video is never sped up, muted or seeked, even if the page
-      // still carries the "ad-showing" flag for a moment while the real video loads.
+      //  1 mute  2 play as fast as the downloaded data allows  3 click "Skip" the moment it appears  4 no Skip button -> it just finishes quickly
+      //  5 give sound + speed back and make sure the video resumes
+      // The speed follows the buffer (never faster than the data on the phone) and the ad is never seeked: jumping ahead
+      // forced new downloads and left the next video "stuck" for half a minute on slow connections.
+      // Only real ads are touched (short clips) - a long video is never sped up, muted or seeked.
       if(host.indexOf('youtube.')>=0){
-        var adVid=null, adPrev=null, adT0=0, adTry=0, adLastJump=0, adLastCT=-1, adLastMove=0;
+        var adVid=null, adPrev=null;
         var restore=function(){
           var v=adVid; if(!v) return;
           var r=adPrev.r; if(!r||r>=8) r=window.__pjRate||1;
@@ -445,22 +492,21 @@ object Scripts {
             var d=v?v.duration:0;
             var isAd=!!v&&(!isFinite(d)||d<=0||d<=420);   // ads are short; a 12-minute video is never an ad
             if(isAd){
-              var now=Date.now();
-              if(!adVid||adVid!==v){ adVid=v; adPrev={m:v.muted,r:v.playbackRate,playing:!v.paused}; adT0=now; adTry=0; adLastJump=0; adLastCT=-1; adLastMove=now; }
+              if(!adVid||adVid!==v){ adVid=v; adPrev={m:v.muted,r:v.playbackRate,playing:!v.paused}; }
               v.muted=true;
-              if(isFinite(d)&&d>0&&v.playbackRate!==16) v.playbackRate=16;
-              tick();
-              var ct=v.currentTime||0;
-              if(ct>adLastCT+0.05){ adLastCT=ct; adLastMove=now; }
-              // jump only if fast playback is truly stuck (no progress for 3 s) - never just because time passed
-              if(isFinite(d)&&d>1&&adTry<2&&now-adLastMove>3000&&now-adT0>4000&&now-adLastJump>3000&&ct<d-1){
-                adTry++; adLastJump=now; v.currentTime=d-0.3;
+              var ct=v.currentTime||0, ahead=0;
+              try{ var br=v.buffered; for(var bi=0;bi<br.length;bi++){ if(ct>=br.start(bi)-0.1&&ct<=br.end(bi)+0.1){ ahead=br.end(bi)-ct; break; } } }catch(e){}
+              var rate=1;
+              if(isFinite(d)&&d>0){
+                if(ahead>=d-ct-0.3||ahead>10) rate=16; else if(ahead>5) rate=8; else if(ahead>2.5) rate=4;
               }
+              if(v.playbackRate!==rate) v.playbackRate=rate;
+              tick();
             } else {
               if(adVid) restore();
               // safety net: nothing but ads may stay fast-forwarded
               var all=document.querySelectorAll('.html5-video-player video');
-              for(var i=0;i<all.length;i++){ if(all[i].playbackRate>=8&&!(all[i].duration<=420)) all[i].playbackRate=window.__pjRate||1; }
+              for(var i=0;i<all.length;i++){ if(all[i].playbackRate>=3&&!(all[i].duration<=420)) all[i].playbackRate=window.__pjRate||1; }
             }
           }catch(ex){}
         };

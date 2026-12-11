@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import android.os.Build
+import android.util.Base64
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.biometric.BiometricManager
@@ -153,6 +154,23 @@ object Vault {
     private fun pack(origin: String, user: String, pass: String): ByteArray {
         val j = JSONObject().put("o", origin).put("u", user).put("p", pass).put("m", System.currentTimeMillis())
         return j.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    // ------------------------------------------------------------------ small secrets (API keys)
+
+    /** Encrypts a short secret with the Keystore key; [label] is bound to the ciphertext. Returns Base64 text. */
+    fun seal(plain: String, label: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, aesKey())
+        c.updateAAD(label.toByteArray(Charsets.UTF_8))
+        val ct = c.doFinal(plain.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(c.iv + ct, Base64.NO_WRAP)
+    }
+
+    fun unseal(blob: String, label: String): String? = try {
+        decrypt(Base64.decode(blob, Base64.NO_WRAP), label.toByteArray(Charsets.UTF_8))?.let { String(it, Charsets.UTF_8) }
+    } catch (_: Exception) {
+        null
     }
 
     // ------------------------------------------------------------------ public api (call off the main thread)

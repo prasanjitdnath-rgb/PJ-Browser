@@ -68,11 +68,8 @@ class SettingsActivity : AppCompatActivity() {
             findPreference<Preference>("open_passwords")?.setOnPreferenceClickListener {
                 startActivity(android.content.Intent(requireContext(), PasswordsActivity::class.java)); true
             }
-            findPreference<EditTextPreference>("dub_api_key")?.apply {
-                setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-                summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
-                    if (pref.text.isNullOrBlank()) "Not set - dubbing needs a key" else "Saved (hidden)"
-                }
+            findPreference<Preference>("dub_providers")?.setOnPreferenceClickListener {
+                startActivity(android.content.Intent(requireContext(), DubProvidersActivity::class.java)); true
             }
 
             findPreference<Preference>("vpn_settings")?.setOnPreferenceClickListener {

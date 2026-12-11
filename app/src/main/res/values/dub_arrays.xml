@@ -1,13 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string-array name="dub_translate_names">
-        <item>On-device (ML Kit, free)</item>
-        <item>Cloud AI (more natural, uses your API)</item>
-    </string-array>
-    <string-array name="dub_translate_values">
-        <item>mlkit</item>
-        <item>cloud</item>
-    </string-array>
     <string-array name="dub_duck_names">
         <item>Almost silent (10%)</item>
         <item>Low (20%)</item>
@@ -17,20 +9,6 @@
         <item>10</item>
         <item>20</item>
         <item>35</item>
-    </string-array>
-    <string-array name="live_names">
-        <item>5 minutes</item>
-        <item>15 minutes</item>
-        <item>30 minutes</item>
-        <item>1 hour</item>
-        <item>2 hours</item>
-    </string-array>
-    <string-array name="live_values">
-        <item>5</item>
-        <item>15</item>
-        <item>30</item>
-        <item>60</item>
-        <item>120</item>
     </string-array>
     <string-array name="adblock_names">
         <item>Strong - ads, trackers, pop-ups, overlays</item>

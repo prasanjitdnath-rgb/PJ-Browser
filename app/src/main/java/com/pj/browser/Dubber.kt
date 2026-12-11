@@ -2,105 +2,124 @@ package com.pj.browser
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
-import android.speech.tts.TextToSpeech
-import com.google.android.gms.tasks.Tasks
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
+import android.util.Base64
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
 /**
- * Live dubbing (phase 1): listens to the built-in player's audio through [DubTap], cuts it into 3-8 s pieces at
- * pauses, sends each piece to a Whisper-compatible speech-to-text API, translates the text to Hindi / Bengali
- * (ML Kit on-device, or the cloud chat model) and speaks it with Android text-to-speech while the original sound is
- * turned down. [target] is "hi" or "bn".
+ * Live dubbing by speech-to-speech (STS): the player's sound is streamed - continuously, as it plays - to a
+ * real-time voice AI (OpenAI Realtime Translation, an OpenAI-style Realtime model, Google Gemini Live) that answers
+ * with the translated voice, which is played over the (lowered) original sound.
  *
- * The recogniser sits behind [transcribe] so an offline engine can be plugged in later (phase 3).
+ * Providers come from [DubProviders] in priority order. When one cannot connect, rejects the key, drops the
+ * connection or stops answering, the next one takes over automatically.
+ *
+ * Public use: [start], [flush] (seek / pause), [release]. [target] is "hi" or "bn".
  */
 class Dubber(
-    private val ctx: Context,
+    @Suppress("unused") private val ctx: Context,
     private val tap: DubTap,
     private val setVolume: (Float) -> Unit, // always called on the main thread
     private val info: (String) -> Unit,     // always called on the main thread
     val target: String
 ) {
     private class Raw(val data: ByteArray, val rate: Int, val ch: Int)
-    private class Stt(val text: String, val lang: String, val noSpeech: Double)
-    private class DubError(msg: String) : Exception(msg)
 
     private val main = Handler(Looper.getMainLooper())
+    private val engineThread = HandlerThread("dub-engine").apply { start() }
+    private val eng = Handler(engineThread.looper)
+
     private val http = Http.base.newBuilder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    private val rawQ = LinkedBlockingQueue<Raw>()
-    private val chunkQ = LinkedBlockingQueue<ByteArray>()
-    private val translators = HashMap<String, Translator>()
-    private val packReady = HashSet<String>()
+    private val langName: String get() = if (target == "bn") "Bengali" else "Hindi"
+    private val providers: List<StsProvider> = DubProviders.active(target)
+    private val coolUntil = LongArray(providers.size)
 
     @Volatile private var running = false
+    @Volatile private var cur: Link? = null
+    private var connectGen = 0
+    private var silentFailovers = 0
+    private var announced = false
+
+    // input
+    private val rawQ = LinkedBlockingQueue<Raw>()
     @Volatile private var clearReq = false
-    @Volatile private var gen = 0
 
-    private var tts: TextToSpeech? = null
-    @Volatile private var ttsOk = false
-    private val queued = AtomicInteger(0)
+    // output
+    private val playQ = LinkedBlockingQueue<ByteArray>()
+    private val playBytes = AtomicInteger(0)
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var lastOutAt = 0L
+    @Volatile private var speechSentMs = 0L
     private var ducked = false
-    private var idle = 0
-
-    private val langName get() = if (target == "bn") "Bengali" else "Hindi"
 
     // ------------------------------------------------------------------ lifecycle
 
     fun start() {
         if (running) return
+        if (providers.isEmpty()) {
+            warn(
+                if (DubProviders.hasAny()) "No provider supports $langName - add Gemini Live or an OpenAI-style Realtime model in Dubbing providers"
+                else "Add a speech-to-speech provider first (Settings > Live dubbing)"
+            )
+            return
+        }
         running = true
-        tap.sink = { d, r, c -> if (rawQ.size < 400) rawQ.offer(Raw(d, r, c)) }
-        Thread({ audioLoop() }, "dub-audio").apply { isDaemon = true; start() }
-        Thread({ netLoop() }, "dub-net").apply { isDaemon = true; start() }
-        initTts()
-        main.postDelayed(watcher, 250)
+        tap.sink = { d, r, c -> if (rawQ.size < 600) rawQ.offer(Raw(d, r, c)) }
+        Thread({ feedLoop() }, "dub-feed").apply { isDaemon = true; start() }
+        Thread({ playLoop() }, "dub-play").apply { isDaemon = true; start() }
+        eng.post { connectFrom(0, false) }
+        eng.postDelayed(watchdog, 2000)
+        main.postDelayed(duckWatcher, 200)
     }
 
-    /** Seek / pause: forget everything that was queued so old speech never plays over a new scene. */
+    /** Seek / pause: drop everything queued so old translated speech never plays over a new scene. */
     fun flush() {
-        gen++
         clearReq = true
         rawQ.clear()
-        chunkQ.clear()
-        queued.set(0)
-        main.post { try { tts?.stop() } catch (_: Exception) {} }
+        playQ.clear()
+        playBytes.set(0)
+        try { track?.pause(); track?.flush() } catch (_: Exception) {}
+        speechSentMs = 0
     }
 
     fun release() {
+        val wasRunning = running
         running = false
         tap.sink = null
         rawQ.clear()
-        chunkQ.clear()
-        main.removeCallbacks(watcher)
-        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
-        tts = null
-        synchronized(translators) {
-            translators.values.forEach { try { it.close() } catch (_: Exception) {} }
-            translators.clear()
+        playQ.clear()
+        main.removeCallbacks(duckWatcher)
+        if (wasRunning) {
+            eng.removeCallbacksAndMessages(null)
+            eng.post {
+                cur?.close()
+                cur = null
+                engineThread.quitSafely()
+            }
+        } else {
+            engineThread.quitSafely()
         }
+        try { track?.stop(); track?.release() } catch (_: Exception) {}
+        track = null
         if (ducked) { ducked = false; setVolume(1f) }
     }
 
@@ -108,34 +127,108 @@ class Dubber(
     private var lastWarnAt = 0L
     private fun warn(m: String) {
         val now = System.currentTimeMillis()
-        if (m == lastWarn && now - lastWarnAt < 20_000) return
+        if (m == lastWarn && now - lastWarnAt < 15_000) return
         lastWarn = m
         lastWarnAt = now
-        main.post { if (running) info(m) }
+        main.post { info(m) }
     }
 
-    // ------------------------------------------------------------------ 1. audio -> 16 kHz mono chunks
+    // ------------------------------------------------------------------ provider selection and fail-over (engine thread)
 
-    private fun audioLoop() {
-        val minCut = 16000 * 3
-        val maxCut = 16000 * 8
-        val buf = ShortArray(maxCut + 16000)
-        var n = 0
+    private fun connectFrom(start: Int, switched: Boolean) {
+        if (!running) return
+        val now = System.currentTimeMillis()
+        val n = providers.size
+        var pick = -1
+        for (k in 0 until n) {
+            val i = (start + k) % n
+            if (coolUntil[i] <= now) { pick = i; break }
+        }
+        if (pick < 0) {
+            val wait = (coolUntil.minOrNull() ?: now) - now
+            warn("All dubbing providers are unavailable right now - retrying")
+            eng.postDelayed({ connectFrom(0, false) }, wait.coerceIn(3000L, 60_000L))
+            return
+        }
+        val p = providers[pick]
+        if (switched) warn("Dubbing: switching to ${p.name}")
+        val link = makeLink(p, pick, false)
+        cur = link
+        val gen = ++connectGen
+        link.open()
+        eng.postDelayed({
+            if (gen == connectGen && cur === link && !link.ready) fail(link, "no answer from the server", false, false)
+        }, 9000)
+    }
+
+    private fun fail(link: Link, reason: String, hard: Boolean, retryLegacy: Boolean) {
+        if (!running || cur !== link || link.dead) return
+        link.close()
+        cur = null
+        if (retryLegacy && !link.legacy) { // same provider, older message layout
+            val again = makeLink(link.p, link.idx, true)
+            cur = again
+            val gen = ++connectGen
+            again.open()
+            eng.postDelayed({
+                if (gen == connectGen && cur === again && !again.ready) fail(again, "no answer from the server", false, false)
+            }, 9000)
+            return
+        }
+        val i = link.idx
+        coolUntil[i] = System.currentTimeMillis() + if (hard) 10 * 60_000L else 45_000L
+        warn("${link.p.name}: $reason")
+        connectFrom((i + 1) % providers.size, providers.size > 1)
+    }
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val l = cur
+            // speech was sent for a long time but the service never answered: try the next one (at most twice per session)
+            if (l != null && l.ready && speechSentMs > 40_000 && silentFailovers < 2) {
+                silentFailovers++
+                speechSentMs = 0
+                fail(l, "no translation received", false, false)
+            }
+            eng.postDelayed(this, 2000)
+        }
+    }
+
+    // ------------------------------------------------------------------ input: player sound -> 16/24 kHz mono -> provider
+
+    private fun feedLoop() {
         var lastRate = 0
         var lastCh = 0
-        var step = 3.0
+        var lastOut = 0
+        var step = 1.0
         var acc = 0.0
         var cnt = 0
         var pos = 0.0
         var last = 0.0
+        var starvedSince = 0L
+        val pending = ByteArrayOutputStream()
         while (running) {
-            val r = try { rawQ.poll(300, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return } ?: continue
-            if (clearReq) { clearReq = false; n = 0; acc = 0.0; cnt = 0; pos = 0.0 }
+            val l = cur
+            val outRate = l?.inRate ?: 24000
+            val chunkMs = l?.chunkMs ?: 200
+            val chunkBytes = outRate * 2 * chunkMs / 1000
+            val r = try { rawQ.poll(120, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return }
+            if (clearReq) { clearReq = false; pending.reset(); acc = 0.0; cnt = 0; pos = 0.0 }
+            if (r == null) {
+                // paused / buffering: keep the session alive with a little silence, but not forever
+                val now = System.currentTimeMillis()
+                if (starvedSince == 0L) starvedSince = now
+                if (l != null && l.ready && now - starvedSince in 400..20_000) l.sendAudio(ByteArray(chunkBytes))
+                continue
+            }
+            starvedSince = 0L
             if (r.rate <= 0 || r.ch <= 0) continue
-            if (r.rate != lastRate || r.ch != lastCh) {
-                lastRate = r.rate; lastCh = r.ch
-                step = r.rate / 16000.0
+            if (r.rate != lastRate || r.ch != lastCh || outRate != lastOut) {
+                lastRate = r.rate; lastCh = r.ch; lastOut = outRate
+                step = r.rate / outRate.toDouble()
                 acc = 0.0; cnt = 0; pos = 0.0
+                pending.reset()
             }
             val frames = r.data.size / (2 * r.ch)
             var i = 0
@@ -153,254 +246,331 @@ class Dubber(
                 while (pos >= step) {
                     pos -= step
                     if (cnt > 0) { last = acc / cnt; acc = 0.0; cnt = 0 }
-                    if (n < buf.size) buf[n++] = last.toInt().toShort()
+                    val v = last.toInt()
+                    pending.write(v and 0xFF)
+                    pending.write((v shr 8) and 0xFF)
                 }
             }
-            if (n >= minCut && (n >= maxCut || tailSilent(buf, n))) {
-                emit(buf, n)
-                n = 0
+            if (pending.size() >= chunkBytes) {
+                val all = pending.toByteArray()
+                pending.reset()
+                var off = 0
+                while (all.size - off >= chunkBytes) {
+                    val chunk = all.copyOfRange(off, off + chunkBytes)
+                    off += chunkBytes
+                    if (l != null && l.ready) {
+                        l.sendAudio(chunk)
+                        if (rms(chunk) > 350) speechSentMs += chunkMs.toLong()
+                    }
+                }
+                if (off < all.size) pending.write(all, off, all.size - off)
             }
         }
     }
 
-    private fun tailSilent(b: ShortArray, n: Int): Boolean {
-        val w = 5600 // 0.35 s
-        if (n < w) return false
+    private fun rms(b: ByteArray): Double {
         var s = 0.0
-        for (i in n - w until n) { val v = b[i].toDouble(); s += v * v }
-        return sqrt(s / w) < 350
+        var n = 0
+        var i = 0
+        while (i + 1 < b.size) {
+            val v = ((b[i + 1].toInt() shl 8) or (b[i].toInt() and 0xFF)).toDouble()
+            s += v * v
+            n++
+            i += 8
+        }
+        return if (n == 0) 0.0 else sqrt(s / n)
     }
 
-    private fun emit(b: ShortArray, n: Int) {
-        var s = 0.0
-        for (i in 0 until n) { val v = b[i].toDouble(); s += v * v }
-        if (sqrt(s / n) < 200) return // silence - don't waste an API call
-        while (chunkQ.size >= 3) chunkQ.poll() // stay "live": drop the oldest if we are falling behind
-        chunkQ.offer(wav16k(b, n))
+    // ------------------------------------------------------------------ output: translated voice -> speaker
+
+    private fun onAudio(b64: String) {
+        if (b64.isEmpty()) return
+        val pcm = try { Base64.decode(b64, Base64.DEFAULT) } catch (_: Exception) { return }
+        if (pcm.isEmpty()) return
+        lastOutAt = System.currentTimeMillis()
+        speechSentMs = 0
+        silentFailovers = 0
+        playQ.offer(pcm)
+        // stay "live": if the voice falls more than ~6 s behind, drop the oldest audio
+        if (playBytes.addAndGet(pcm.size) > 24000 * 2 * 6) {
+            while (playBytes.get() > 24000 * 2 * 3) {
+                val d = playQ.poll() ?: break
+                playBytes.addAndGet(-d.size)
+            }
+        }
     }
 
-    private fun wav16k(b: ShortArray, n: Int): ByteArray {
-        val dataLen = n * 2
-        val out = ByteArray(44 + dataLen)
-        fun w32(o: Int, v: Int) { out[o] = v.toByte(); out[o + 1] = (v shr 8).toByte(); out[o + 2] = (v shr 16).toByte(); out[o + 3] = (v shr 24).toByte() }
-        fun w16(o: Int, v: Int) { out[o] = v.toByte(); out[o + 1] = (v shr 8).toByte() }
-        fun tag(o: Int, t: String) { for (k in t.indices) out[o + k] = t[k].code.toByte() }
-        tag(0, "RIFF"); w32(4, 36 + dataLen); tag(8, "WAVE"); tag(12, "fmt ")
-        w32(16, 16); w16(20, 1); w16(22, 1); w32(24, 16000); w32(28, 32000); w16(32, 2); w16(34, 16)
-        tag(36, "data"); w32(40, dataLen)
-        var o = 44
-        for (i in 0 until n) { val v = b[i].toInt(); out[o++] = v.toByte(); out[o++] = (v shr 8).toByte() }
-        return out
-    }
-
-    // ------------------------------------------------------------------ 2. chunk -> text -> translation -> speech
-
-    private fun netLoop() {
+    private fun playLoop() {
         while (running) {
-            val wav = try { chunkQ.poll(300, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return } ?: continue
-            val g = gen
+            val b = try { playQ.poll(200, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return } ?: continue
+            playBytes.addAndGet(-b.size)
             try {
-                handle(wav, g)
-            } catch (e: Exception) {
-                warn("Dub: " + (e.message ?: e.javaClass.simpleName))
-            }
-        }
-    }
-
-    private fun handle(wav: ByteArray, g: Int) {
-        val stt = transcribe(wav)
-        if (g != gen) return
-        if (stt.text.isBlank() || stt.noSpeech > 0.6 || looksLikeHallucination(stt.text)) return
-        val srcTag = languageTag(stt.lang)
-        if (srcTag == target) return // already speaking the target language - leave the original audio alone
-        val out = translate(stt.text, srcTag, stt.lang)
-        if (g != gen || out.isBlank()) return
-        speak(out)
-    }
-
-    /** Speech-to-text. Replace / extend this for an offline recogniser later. */
-    private fun transcribe(wav: ByteArray): Stt {
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("file", "chunk.wav", wav.toRequestBody("audio/wav".toMediaType()))
-            .addFormDataPart("model", Prefs.dubSttModel)
-            .addFormDataPart("response_format", "verbose_json")
-            .addFormDataPart("temperature", "0")
-            .build()
-        val req = Request.Builder()
-            .url(Prefs.dubUrl + "/audio/transcriptions")
-            .header("Authorization", "Bearer " + Prefs.dubKey)
-            .post(body)
-            .build()
-        http.newCall(req).execute().use { resp ->
-            val s = resp.body?.string() ?: ""
-            if (!resp.isSuccessful) throw DubError(httpMessage(resp.code, s))
-            val j = JSONObject(s)
-            var ns = 0.0
-            val seg = j.optJSONArray("segments")
-            if (seg != null && seg.length() > 0) {
-                var t = 0.0
-                for (i in 0 until seg.length()) t += seg.getJSONObject(i).optDouble("no_speech_prob", 0.0)
-                ns = t / seg.length()
-            }
-            return Stt(j.optString("text", "").trim(), j.optString("language", "").trim(), ns)
-        }
-    }
-
-    private fun translate(text: String, src: String?, srcName: String): String {
-        if (Prefs.dubTranslate == "mlkit" && src != null) {
-            try {
-                return mlkit(text, src)
-            } catch (e: Exception) {
-                if (Prefs.dubChatModel.isBlank()) throw e
-                warn("On-device translation failed - using cloud")
-            }
-        }
-        return cloudTranslate(text, srcName)
-    }
-
-    private fun mlkit(text: String, src: String): String {
-        val from: String = TranslateLanguage.fromLanguageTag(src) ?: throw DubError("language not supported offline")
-        val to = if (target == "bn") TranslateLanguage.BENGALI else TranslateLanguage.HINDI
-        val key = "$from>$to"
-        val tr = synchronized(translators) {
-            translators.getOrPut(key) {
-                Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build())
-            }
-        }
-        if (!packReady.contains(key)) {
-            warn("Downloading translation language pack (one time)...")
-            Tasks.await(tr.downloadModelIfNeeded(DownloadConditions.Builder().build()), 240, TimeUnit.SECONDS)
-            packReady.add(key)
-        }
-        return Tasks.await(tr.translate(text), 30, TimeUnit.SECONDS)
-    }
-
-    private fun cloudTranslate(text: String, srcName: String): String {
-        val sys = "You are a professional dubbing translator. Translate the user's text" +
-            (if (srcName.isNotBlank()) " from $srcName" else "") +
-            " into natural spoken $langName, written in the native script. " +
-            "Keep it concise so it can be spoken in about the same time. Output ONLY the translation."
-        val body = JSONObject()
-            .put("model", Prefs.dubChatModel)
-            .put("temperature", 0.2)
-            .put("messages", JSONArray()
-                .put(JSONObject().put("role", "system").put("content", sys))
-                .put(JSONObject().put("role", "user").put("content", text)))
-        val req = Request.Builder()
-            .url(Prefs.dubUrl + "/chat/completions")
-            .header("Authorization", "Bearer " + Prefs.dubKey)
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-        http.newCall(req).execute().use { resp ->
-            val s = resp.body?.string() ?: ""
-            if (!resp.isSuccessful) throw DubError(httpMessage(resp.code, s))
-            return JSONObject(s).getJSONArray("choices").getJSONObject(0)
-                .getJSONObject("message").optString("content", "").trim()
-        }
-    }
-
-    private fun httpMessage(code: Int, body: String): String {
-        val detail = try { JSONObject(body).optJSONObject("error")?.optString("message", "") ?: "" } catch (_: Exception) { "" }
-        val base = when (code) {
-            401, 403 -> "API key rejected (HTTP $code)"
-            404 -> "API address or model not found (HTTP 404)"
-            429 -> "rate limit reached - check your plan"
-            else -> "server error (HTTP $code)"
-        }
-        return if (detail.isNotBlank() && code != 401 && code != 403) base + ": " + detail.take(80) else base
-    }
-
-    private fun looksLikeHallucination(t: String): Boolean {
-        val s = t.lowercase().trim()
-        if (s.length < 2) return true
-        if (s.length > 70) return false
-        return listOf("thanks for watching", "thank you for watching", "please subscribe", "subtitles by", "amara.org")
-            .any { s.contains(it) }
-    }
-
-    private fun languageTag(name: String): String? {
-        val n = name.lowercase().trim()
-        if (n.isEmpty()) return null
-        return LANGS[n] ?: if (n.length == 2) n else null
-    }
-
-    // ------------------------------------------------------------------ 3. speak + duck the original sound
-
-    private fun initTts() {
-        main.post {
-            if (!running) return@post
-            tts = TextToSpeech(ctx) { status ->
-                val t = tts
-                if (status != TextToSpeech.SUCCESS || t == null) {
-                    warn("Dub: text-to-speech engine is not available")
-                    return@TextToSpeech
-                }
-                val locales = if (target == "bn") listOf(Locale("bn", "IN"), Locale("bn", "BD")) else listOf(Locale("hi", "IN"))
-                var ok = false
-                for (l in locales) {
-                    val r = t.setLanguage(l)
-                    if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) { ok = true; break }
-                }
-                if (!ok) {
-                    warn("Dub: no $langName voice - install it in Android Settings > Text-to-speech")
-                    return@TextToSpeech
-                }
-                t.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                var t = track
+                if (t == null) {
+                    val min = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    t = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(24000)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+                        )
+                        .setBufferSizeInBytes(maxOf(min, 24000 * 2))
+                        .setTransferMode(AudioTrack.MODE_STREAM)
                         .build()
-                )
-                ttsOk = true
+                    track = t
+                }
+                if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
+                t.write(b, 0, b.size)
+            } catch (_: Exception) {
             }
         }
     }
 
-    private fun speak(text: String) {
-        main.post {
-            val t = tts
-            if (!running || t == null || !ttsOk) return@post
-            val backlog = queued.get()
-            t.setSpeechRate(if (backlog >= 1) 1.35f else 1.0f) // running behind -> talk a little faster
-            val mode = if (backlog >= 3) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            if (mode == TextToSpeech.QUEUE_FLUSH) queued.set(0)
-            queued.incrementAndGet()
-            t.speak(text, mode, null, "pj" + System.nanoTime())
-        }
-    }
-
-    /** Every 250 ms: lower the original sound while the dub is talking, restore it afterwards. */
-    private val watcher = object : Runnable {
+    /** Every 200 ms: lower the original sound while the translated voice is talking, restore it afterwards. */
+    private val duckWatcher = object : Runnable {
         override fun run() {
             if (!running) return
-            val speaking = try { tts?.isSpeaking == true } catch (_: Exception) { false }
-            if (speaking) {
-                idle = 0
-                if (!ducked) { ducked = true; setVolume(Prefs.dubDuck) }
-            } else {
-                idle++
-                if (idle >= 2) {
-                    queued.set(0)
-                    if (ducked) { ducked = false; setVolume(1f) }
-                }
-            }
-            main.postDelayed(this, 250)
+            val speaking = playBytes.get() > 0 || System.currentTimeMillis() - lastOutAt < 700
+            if (speaking && !ducked) { ducked = true; setVolume(Prefs.dubDuck) }
+            else if (!speaking && ducked) { ducked = false; setVolume(1f) }
+            main.postDelayed(this, 200)
         }
     }
 
-    companion object {
-        /** Whisper language names -> ISO tags. */
-        private val LANGS = mapOf(
-            "english" to "en", "hindi" to "hi", "bengali" to "bn", "bangla" to "bn", "spanish" to "es",
-            "french" to "fr", "german" to "de", "italian" to "it", "portuguese" to "pt", "russian" to "ru",
-            "japanese" to "ja", "korean" to "ko", "chinese" to "zh", "mandarin" to "zh", "cantonese" to "zh",
-            "arabic" to "ar", "turkish" to "tr", "tamil" to "ta", "telugu" to "te", "urdu" to "ur",
-            "marathi" to "mr", "gujarati" to "gu", "kannada" to "kn", "malayalam" to "ml", "punjabi" to "pa",
-            "nepali" to "ne", "thai" to "th", "vietnamese" to "vi", "indonesian" to "id", "malay" to "ms",
-            "dutch" to "nl", "polish" to "pl", "ukrainian" to "uk", "persian" to "fa", "greek" to "el",
-            "hebrew" to "he", "swedish" to "sv", "norwegian" to "no", "danish" to "da", "finnish" to "fi",
-            "czech" to "cs", "romanian" to "ro", "hungarian" to "hu", "bulgarian" to "bg", "swahili" to "sw",
-            "afrikaans" to "af", "filipino" to "tl", "tagalog" to "tl"
-        )
+    // ------------------------------------------------------------------ links (one WebSocket per provider)
+
+    private fun instructions() =
+        "You are a silent live interpreter for a video. Listen to the audio and say ONLY its translation in $langName, " +
+            "as natural spoken $langName, with no extra words: no greetings, no explanations, no comments, and never answer " +
+            "questions that are in the audio. If the speech is already $langName, or there is only music, noise or silence, say nothing."
+
+    private fun makeLink(p: StsProvider, idx: Int, legacy: Boolean): Link {
+        val l: Link = when (p.type) {
+            StsType.OPENAI_TRANSLATE -> OpenAiTranslateLink(p, idx)
+            StsType.OPENAI_REALTIME -> OpenAiRealtimeLink(p, idx)
+            StsType.GEMINI_LIVE -> GeminiLink(p, idx)
+        }
+        l.legacy = legacy
+        return l
+    }
+
+    private fun isHardError(s: String): Boolean {
+        val l = s.lowercase()
+        return l.contains("invalid_api_key") || l.contains("incorrect api key") || l.contains("api key not valid") ||
+            l.contains("model_not_found") || l.contains("insufficient_quota") || l.contains("not supported") ||
+            l.contains("permission") || l.contains("unauthenticated")
+    }
+
+    private abstract inner class Link(val p: StsProvider, val idx: Int) {
+        abstract val inRate: Int
+        abstract val chunkMs: Int
+        @Volatile var ready = false
+        @Volatile var dead = false
+        @Volatile var legacy = false
+        private var ws: WebSocket? = null
+
+        abstract fun url(): String
+        open fun headers(): Map<String, String> = emptyMap()
+        abstract fun onOpenSend(w: WebSocket)
+        abstract fun handle(text: String)
+        abstract fun audioJson(b64: String): String
+        open fun closeJson(): String? = null
+        /** Some servers do not always confirm the session: then it is treated as ready after a short wait. */
+        open val readyFallback: Boolean get() = false
+
+        fun markReady() {
+            if (ready || dead) return
+            ready = true
+            eng.post {
+                if (cur === this && running && (!announced || providers.size > 1)) {
+                    announced = true
+                    warn("Dubbing to $langName via ${p.name}")
+                }
+            }
+        }
+
+        fun failSoon(reason: String, hard: Boolean, retryLegacy: Boolean = false) {
+            eng.post { fail(this, reason, hard, retryLegacy) }
+        }
+
+        fun open() {
+            val rb = Request.Builder().url(url())
+            headers().forEach { (k, v) -> rb.header(k, v) }
+            ws = http.newWebSocket(rb.build(), object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (dead) return
+                    onOpenSend(webSocket)
+                    if (readyFallback) eng.postDelayed({ if (!dead) markReady() }, 2500)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (!dead) try { handle(text) } catch (_: Exception) {}
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (!dead) try { handle(bytes.utf8()) } catch (_: Exception) {}
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    if (!dead) failSoon("connection closed" + (if (reason.isNotBlank()) " ($reason)" else ""), code == 1008)
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (dead) return
+                    val code = response?.code ?: 0
+                    val hard = code in 400..499 && code != 429
+                    val why = when {
+                        code == 401 || code == 403 -> "API key rejected (HTTP $code)"
+                        code == 404 -> "model or address not found (HTTP 404)"
+                        code == 429 -> "rate limit or quota reached"
+                        code > 0 -> "server error (HTTP $code)"
+                        else -> "cannot connect (${t.message ?: t.javaClass.simpleName})"
+                    }
+                    failSoon(why, hard)
+                }
+            })
+        }
+
+        fun sendAudio(pcm: ByteArray) {
+            if (!ready || dead) return
+            ws?.send(audioJson(Base64.encodeToString(pcm, Base64.NO_WRAP)))
+        }
+
+        fun close() {
+            if (dead) return
+            dead = true
+            try { closeJson()?.let { ws?.send(it) }; ws?.close(1000, "bye") } catch (_: Exception) {}
+            ws = null
+        }
+    }
+
+    /** OpenAI's dedicated speech-to-speech translation service (fixed list of output languages). */
+    private inner class OpenAiTranslateLink(p: StsProvider, idx: Int) : Link(p, idx) {
+        override val inRate = 24000
+        override val chunkMs = 200
+        override val readyFallback: Boolean get() = true
+        override fun url(): String {
+            val base = p.url.trim().ifEmpty { "wss://api.openai.com/v1/realtime/translations" }
+            return if (base.contains("model=")) base else base + (if (base.contains('?')) "&" else "?") + "model=" + p.model
+        }
+        override fun headers() = mapOf("Authorization" to "Bearer " + p.apiKey)
+        override fun onOpenSend(w: WebSocket) {
+            w.send(
+                JSONObject().put("type", "session.update")
+                    .put("session", JSONObject().put("audio", JSONObject().put("output", JSONObject().put("language", target)))).toString()
+            )
+        }
+        override fun handle(text: String) {
+            val j = JSONObject(text)
+            when (j.optString("type")) {
+                "session.updated" -> markReady()
+                "session.output_audio.delta" -> onAudio(j.optString("delta"))
+                "error" -> {
+                    val m = j.optJSONObject("error")?.optString("message") ?: text
+                    if (isHardError(m)) failSoon(m.take(80), true)
+                }
+            }
+        }
+        override fun audioJson(b64: String) = JSONObject().put("type", "session.input_audio_buffer.append").put("audio", b64).toString()
+        override fun closeJson(): String = "{\"type\":\"session.close\"}"
+    }
+
+    /** An OpenAI-style Realtime voice model told to act as an interpreter (any language, also Bengali). */
+    private inner class OpenAiRealtimeLink(p: StsProvider, idx: Int) : Link(p, idx) {
+        override val inRate = 24000
+        override val chunkMs = 200
+        override val readyFallback: Boolean get() = true
+        override fun url(): String {
+            val base = p.url.trim().ifEmpty { "wss://api.openai.com/v1/realtime" }
+            return if (base.contains("model=")) base else base + (if (base.contains('?')) "&" else "?") + "model=" + p.model
+        }
+        override fun headers() = mapOf("Authorization" to "Bearer " + p.apiKey)
+        override fun onOpenSend(w: WebSocket) {
+            val voice = p.voice.trim().ifEmpty { "marin" }
+            val session = JSONObject()
+                .put("type", "realtime")
+                .put("instructions", instructions())
+                .put("output_modalities", JSONArray().put("audio"))
+                .put(
+                    "audio", JSONObject()
+                        .put(
+                            "input", JSONObject()
+                                .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
+                                .put(
+                                    "turn_detection", JSONObject().put("type", "server_vad").put("silence_duration_ms", 350)
+                                        .put("create_response", true).put("interrupt_response", false)
+                                )
+                        )
+                        .put(
+                            "output", JSONObject()
+                                .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
+                                .put("voice", voice)
+                        )
+                )
+            w.send(JSONObject().put("type", "session.update").put("session", session).toString())
+        }
+        override fun handle(text: String) {
+            val j = JSONObject(text)
+            when (j.optString("type")) {
+                "session.updated" -> markReady()
+                "response.output_audio.delta", "response.audio.delta" -> onAudio(j.optString("delta"))
+                "error" -> {
+                    val m = j.optJSONObject("error")?.optString("message") ?: text
+                    if (isHardError(m)) failSoon(m.take(80), true)
+                }
+            }
+        }
+        override fun audioJson(b64: String) = JSONObject().put("type", "input_audio_buffer.append").put("audio", b64).toString()
+    }
+
+    /** Google Gemini Live (WebSocket, native audio in and out). */
+    private inner class GeminiLink(p: StsProvider, idx: Int) : Link(p, idx) {
+        override val inRate = 16000
+        override val chunkMs = 100
+        override fun url(): String {
+            val base = p.url.trim().ifEmpty {
+                "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+            }
+            return base + (if (base.contains('?')) "&" else "?") + "key=" + p.apiKey
+        }
+        override fun onOpenSend(w: WebSocket) {
+            val setup = JSONObject()
+                .put("model", "models/" + p.model.removePrefix("models/"))
+                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instructions()))))
+            if (legacy) setup.put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))
+            else setup.put("responseModalities", JSONArray().put("AUDIO"))
+            w.send(JSONObject().put("setup", setup).toString())
+        }
+        override fun handle(text: String) {
+            val j = JSONObject(text)
+            if (j.has("setupComplete") || j.has("setup_complete")) { markReady(); return }
+            val sc = j.optJSONObject("serverContent") ?: j.optJSONObject("server_content")
+            val parts = (sc?.optJSONObject("modelTurn") ?: sc?.optJSONObject("model_turn"))?.optJSONArray("parts")
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val o = parts.getJSONObject(i)
+                    val inl = o.optJSONObject("inlineData") ?: o.optJSONObject("inline_data")
+                    if (inl != null) onAudio(inl.optString("data"))
+                }
+            }
+            if (j.has("goAway")) failSoon("server asked to reconnect", false)
+            val err = j.optJSONObject("error")
+            if (err != null) {
+                val m = err.optString("message", text)
+                val schema = m.lowercase().contains("unknown name") || m.lowercase().contains("invalid json")
+                failSoon(m.take(80), isHardError(m), schema)
+            }
+        }
+        override fun audioJson(b64: String) = JSONObject().put(
+            "realtimeInput",
+            JSONObject().put("audio", JSONObject().put("data", b64).put("mimeType", "audio/pcm;rate=16000"))
+        ).toString()
+        override fun closeJson(): String = "{\"realtimeInput\":{\"audioStreamEnd\":true}}"
     }
 }

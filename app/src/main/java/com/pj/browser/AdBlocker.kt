@@ -274,7 +274,18 @@ object AdBlocker {
 
     fun siteAllowed(host: String): Boolean {
         val h = host.lowercase()
-        return allowed().any { h == it || h.endsWith(".$it") }
+        return isYoutube(h) || allowed().any { h == it || h.endsWith(".$it") }
+    }
+
+    /** YouTube checks its own ad requests (and slows playback down when they fail): it is left alone - ads there are speed-skipped instead. */
+    fun isYoutube(host: String): Boolean =
+        host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+
+    /** True if the request comes from a YouTube player (also one embedded in another website): judged by its Referer. */
+    fun fromYoutube(referer: String?): Boolean {
+        if (referer.isNullOrEmpty()) return false
+        val h = try { Uri.parse(referer).host?.lowercase() } catch (_: Exception) { null } ?: return false
+        return isYoutube(h)
     }
 
     fun allowedSites(): List<String> = allowed().sorted()

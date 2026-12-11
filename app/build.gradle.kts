@@ -11,8 +11,8 @@ android {
         applicationId = "com.pj.browser"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.8.0"
+        versionCode = 11
+        versionName = "1.9.0"
     }
 
     buildTypes {
@@ -45,8 +45,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
-    // live dubbing: on-device translation (Hindi / Bengali) + Google Tasks helper
+    // more formats for the built-in player: DASH, Smooth Streaming, RTSP, RTMP
+    implementation("androidx.media3:media3-exoplayer-dash:1.3.1")
+    implementation("androidx.media3:media3-exoplayer-smoothstreaming:1.3.1")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.3.1")
+    implementation("androidx.media3:media3-datasource-rtmp:1.3.1")
     implementation("androidx.biometric:biometric:1.1.0")
-    implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.google.android.gms:play-services-tasks:18.2.0")
 }
