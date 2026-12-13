@@ -133,17 +133,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        Anim.pressAll(findViewById(android.R.id.content))
-        buildPlayChip()
-        // the address bar opens the big search / address overlay; long-press copies the address; the lock shows site details
-        urlBar.isFocusable = false
-        urlBar.isFocusableInTouchMode = false
-        urlBar.isCursorVisible = false
-        omnibox = Omnibox(omniHost, findViewById<View>(R.id.mainUi).parent as ViewGroup)
-        urlBar.setOnClickListener { omnibox.open() }
-        urlBar.setOnLongClickListener { showAddressMenu(); true }
-        siteIcon.setOnClickListener { current?.let { t -> SiteInfo.show(this, t, history) { u -> createTab(u) } } }
-
         container = findViewById(R.id.webContainer)
         mainUi = findViewById(R.id.mainUi)
         topBar = findViewById(R.id.topBar)
@@ -157,6 +146,17 @@ class MainActivity : AppCompatActivity() {
         tabCount = findViewById(R.id.tabCount)
         tabSwitcher = findViewById(R.id.tabSwitcher)
         tabList = findViewById(R.id.tsList)
+        Anim.pressAll(findViewById(android.R.id.content))
+        buildPlayChip()
+        // the address bar opens the big search / address overlay; long-press copies the address; the lock shows site details
+        urlBar.isFocusable = false
+        urlBar.isFocusableInTouchMode = false
+        urlBar.isCursorVisible = false
+        omnibox = Omnibox(omniHost, findViewById<View>(R.id.mainUi).parent as ViewGroup)
+        urlBar.setOnClickListener { omnibox.open() }
+        urlBar.setOnLongClickListener { showAddressMenu(); true }
+        siteIcon.setOnClickListener { current?.let { t -> SiteInfo.show(this, t, history) { u -> createTab(u) } } }
+
         bookmarks = UrlStore(this, "bookmarks", 500)
         history = UrlStore(this, "history", 200)
 
