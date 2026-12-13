@@ -81,6 +81,8 @@ object Prefs {
     val autoSkip: Boolean get() = bool("auto_skip", true)
 
     val restoreSession: Boolean get() = bool("restore_session", true)
+    val searchSuggest: Boolean get() = bool("search_suggest", true)
+    val inPagePlayer: Boolean get() = bool("in_page_player", false)   // replace the website's player with PJ Player inside the page
 
     // password manager
     val savePasswords: Boolean get() = bool("save_passwords", true)

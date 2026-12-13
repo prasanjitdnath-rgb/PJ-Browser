@@ -113,6 +113,11 @@
             app:summary="When a website video goes full screen, open it in PJ Player instead (plain MP4 / HLS and most embedded players; YouTube and protected sites keep their own full screen)"
             app:title="Full screen opens PJ Player" />
         <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="in_page_player"
+            app:summary="Instead of the website's video player, PJ Player is drawn on top of the video inside the same page (not for YouTube and protected sites)"
+            app:title="Replace the website's player with PJ Player" />
+        <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="pj_play_btn"
             app:summary="Show a floating button on pages that have a playable video"
@@ -190,6 +195,14 @@
             app:selectable="false"
             app:summary="Movies, Music and Pictures → “PJ Browser” folders; other files in Downloads → “PJ Browser”"
             app:title="Download location" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Address bar">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="search_suggest"
+            app:summary="Show search suggestions while typing (typed text is sent to your search engine; never in private tabs)"
+            app:title="Search suggestions" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Startup">

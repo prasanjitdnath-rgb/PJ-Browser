@@ -27,6 +27,13 @@ A fast, privacy-minded Android web browser with a built-in **audio / video / ima
 - **Custom DNS** – plain DNS (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard or your own IP) or DNS-over-HTTPS (JSON API) for browsing and downloads.
 - **Proxy** – HTTP or SOCKS5 proxy for browsing and downloads.
 
+## What's new in 1.11.0
+- **Chrome-style address bar** - tap the bar: a big search field opens with the current page (share / copy / edit) and, while you type, address suggestions (bookmarks, history) and search suggestions from your search engine. It closes after you use an address, tap outside or press Back. Press and hold the bar to copy / share the address or paste and go. A "+" opens what you typed in a new tab. Search suggestions can be switched off (Settings -> Address bar); nothing is sent in private tabs.
+- **Site details** - tap the lock: connection security, certificate issuer / owner / expiry, IP address, server country / city / provider (looked up through ipwho.is), cookies (with "clear cookies for this site"), last visit and a link to the domain registration (WHOIS).
+- **Smarter long-press menu** - a video thumbnail is now recognised as an image inside a link: you get Open in new tab / background tab / Incognito tab, Copy link address, Download link, Share link and then the image actions (open, copy link, download, share); direct video links also offer Play in PJ Player and Floating video.
+- **Video quality in PJ Player** - the new quality chip lists the real resolutions of a stream (240p ... 1080p, 2K, 4K, 8K when present) with Auto; for single-resolution files it can draw the picture smaller or larger (downscale / upscale).
+- **PJ Player inside the page (optional)** - Settings -> *Replace the website's player with PJ Player*: PJ Player is drawn over the site's own video in the same page (and follows it while scrolling), with a fullscreen button that continues in the full PJ Player and a close button that gives the video back to the site. Off by default.
+
 ## What's new in 1.10.0
 - **Quick double Back = Force go back** - press Back (button or gesture) twice within a second to leave a stuck or ad page; the menu entry is gone. *Browser Settings* is now just "Browser Settings".
 - **Gemini Live fix** - the HTTP 404 came from an incomplete WebSocket address. Any address (empty, host only, half or full) is now completed to the official `.../ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, `v1alpha` is tried automatically on a 404, and the default model is `gemini-4-live`.

@@ -86,6 +86,10 @@ class PlayerActivity : AppCompatActivity() {
     private var userRotated = false
     private var retries = 0
     private var typeTries = 0
+    private lateinit var qualityChip: TextView
+    private var manualQuality = false
+    private var selectedH = 0
+    private var renderHeight: Int? = null
     private var pipOnStart = false
     private var musicVisual: MusicVisualizerView? = null
     private var srcUri: String = ""
@@ -289,6 +293,7 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                updateQualityChip()
                 // sound only (music, podcasts, radio): show the animated music visual instead of a black screen
                 val audioOnly = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
                 musicVisual?.let { if (audioOnly) it.visibility = View.VISIBLE else if (kind != MediaKind.AUDIO.name) it.visibility = View.GONE }
@@ -297,6 +302,8 @@ class PlayerActivity : AppCompatActivity() {
             override fun onPlayerError(error: PlaybackException) = handleError(error)
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
+                updateQualityChip()
+                if (renderHeight != null) setRender(renderHeight)   // keep the chosen render size when the picture size changes
                 if (!userRotated && videoSize.width > 0 && videoSize.height > 0) {
                     requestedOrientation = if (videoSize.width >= videoSize.height)
                         android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -367,6 +374,9 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             pip.setOnClickListener { enterPip() }
         }
+
+        qualityChip = findViewById(R.id.qualityChip)
+        qualityChip.setOnClickListener { v -> showQualityMenu(v); scheduleHide() }
 
         speedChip.setOnClickListener { v ->
             val rates = floatArrayOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
@@ -492,6 +502,101 @@ class PlayerActivity : AppCompatActivity() {
         } else if (live && !seeking) {
             tvPos.text = "LIVE"
             tvDur.text = ""
+        }
+    }
+
+    // ------------------------------------------------------------------ video quality (240p ... 1080p, 4K when the video has it)
+
+    private class QOpt(val height: Int, val group: Tracks.Group, val idx: Int, val bitrate: Int)
+
+    private fun videoOptions(): List<QOpt> {
+        val out = ArrayList<QOpt>()
+        val groups = player?.currentTracks?.groups ?: return out
+        for (g in groups) {
+            if (g.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                val f = g.getTrackFormat(i)
+                if (f.height > 0) out.add(QOpt(f.height, g, i, f.bitrate))
+            }
+        }
+        return out
+    }
+
+    private fun qLabel(h: Int) = when {
+        h >= 4320 -> "8K (${h}p)"
+        h >= 2160 -> "4K (${h}p)"
+        h >= 1440 -> "2K (${h}p)"
+        else -> "${h}p"
+    }
+
+    private fun showQualityMenu(v: View) {
+        val p = player ?: return
+        val byHeight = videoOptions().groupBy { it.height }.toSortedMap(compareByDescending { it })
+        val pm = PopupMenu(this, v)
+        val actions = HashMap<Int, () -> Unit>()
+        var id = 0
+        fun add(title: String, act: () -> Unit) { id++; pm.menu.add(0, id, id, title); actions[id] = act }
+        val tick = "\u2713 "
+        add((if (!manualQuality && renderHeight == null) tick else "") + "Auto (best for your connection)") { setQuality(null) }
+        for ((h, list) in byHeight) {
+            val best = list.maxByOrNull { it.bitrate } ?: continue
+            add((if (manualQuality && selectedH == h && renderHeight == null) tick else "") + qLabel(h)) { setQuality(best) }
+        }
+        if (byHeight.size <= 1) {
+            // one fixed resolution: choose how large the picture is drawn (smaller = lighter on the phone, larger = upscaled)
+            val src = p.videoFormat?.height?.takeIf { it > 0 } ?: byHeight.keys.firstOrNull() ?: 0
+            for (h in listOf(2160, 1440, 1080, 720, 480, 360, 240)) {
+                if (h == src || h > maxOf(1080, src)) continue
+                add((if (renderHeight == h) tick else "") + qLabel(h) + (if (h < src) "  (downscale)" else "  (upscale)")) { setRender(h) }
+            }
+            if (renderHeight != null) add("Original size") { setRender(null) }
+        }
+        pm.setOnMenuItemClickListener { actions[it.itemId]?.invoke(); true }
+        pm.show()
+    }
+
+    private fun setQuality(o: QOpt?) {
+        val p = player ?: return
+        setRender(null)
+        val b = p.trackSelectionParameters.buildUpon()
+        if (o == null) {
+            manualQuality = false
+            selectedH = 0
+            b.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        } else {
+            manualQuality = true
+            selectedH = o.height
+            b.setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, listOf(o.idx)))
+        }
+        p.trackSelectionParameters = b.build()
+        updateQualityChip()
+    }
+
+    /** Draws the picture at the given height (null = original): the screen compositor scales it. */
+    private fun setRender(h: Int?) {
+        renderHeight = h
+        val sv = playerView.videoSurfaceView as? android.view.SurfaceView
+        if (sv != null) {
+            val vs = player?.videoSize
+            if (h == null || vs == null || vs.width <= 0 || vs.height <= 0) {
+                sv.holder.setSizeFromLayout()
+            } else {
+                val w = (h * vs.width.toFloat() / vs.height * (if (vs.pixelWidthHeightRatio > 0f) vs.pixelWidthHeightRatio else 1f)).toInt().coerceAtLeast(2)
+                sv.holder.setFixedSize(w, h)
+            }
+        }
+        updateQualityChip()
+    }
+
+    private fun updateQualityChip() {
+        if (!::qualityChip.isInitialized) return
+        val cur = player?.videoFormat?.height?.takeIf { it > 0 }
+        qualityChip.text = when {
+            renderHeight != null -> "${renderHeight}p"
+            manualQuality -> "${selectedH}p"
+            cur != null -> "Auto ${cur}p"
+            else -> "Auto"
         }
     }
 

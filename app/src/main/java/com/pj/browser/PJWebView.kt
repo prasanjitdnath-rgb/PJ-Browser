@@ -12,6 +12,15 @@ class PJWebView(context: Context) : WebView(context) {
     /** True while this tab sits hidden behind another tab but should keep playing. */
     @Volatile var keepAlive = false
 
+    /** Where the finger last touched down (view pixels): the long-press menu uses it to find out what is under the finger. */
+    @Volatile var lastX = 0f
+    @Volatile var lastY = 0f
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) { lastX = event.x; lastY = event.y }
+        return super.onTouchEvent(event)
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         if (Prefs.bgPlay && visibility != View.VISIBLE) super.onWindowVisibilityChanged(View.VISIBLE)
         else super.onWindowVisibilityChanged(visibility)

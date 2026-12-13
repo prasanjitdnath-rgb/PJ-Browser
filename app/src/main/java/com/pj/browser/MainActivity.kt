@@ -39,6 +39,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -134,6 +135,14 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         Anim.pressAll(findViewById(android.R.id.content))
         buildPlayChip()
+        // the address bar opens the big search / address overlay; long-press copies the address; the lock shows site details
+        urlBar.isFocusable = false
+        urlBar.isFocusableInTouchMode = false
+        urlBar.isCursorVisible = false
+        omnibox = Omnibox(omniHost, findViewById<View>(R.id.mainUi).parent as ViewGroup)
+        urlBar.setOnClickListener { omnibox.open() }
+        urlBar.setOnLongClickListener { showAddressMenu(); true }
+        siteIcon.setOnClickListener { current?.let { t -> SiteInfo.show(this, t, history) { u -> createTab(u) } } }
 
         container = findViewById(R.id.webContainer)
         mainUi = findViewById(R.id.mainUi)
@@ -224,6 +233,7 @@ class MainActivity : AppCompatActivity() {
                 val quick = now - lastBackPress < 1000
                 lastBackPress = now
                 when {
+                    omnibox.isOpen -> omnibox.close()
                     tabSwitcher.visibility == View.VISIBLE -> closeTabSwitcher()
                     customView != null -> hideCustomView()
                     tab != null && tab.webView.canGoBack() -> if (quick) forceBack(tab) else smartBack(tab)
@@ -261,6 +271,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         handler.removeCallbacks(saveRun)
         saveSessionNow()
+        closeInPage(true)
         if (Prefs.bgPlay) {
             // keep the page alive; the foreground service + notification keep audio/video playing
             if (!internalNav) {
@@ -467,6 +478,7 @@ class MainActivity : AppCompatActivity() {
                     when (d.optString("t")) {
                         // auto-skip fallback: real screen tap on the "Skip" button (only trusted sites, main frame only)
                         "tap" -> if (isMainFrame && Prefs.autoSkip) nativeTap(tab, d.optDouble("fx", -1.0), d.optDouble("fy", -1.0))
+                        "vrect" -> if (isMainFrame) onVideoRect(tab, d)
                         "vinfo" -> {
                             val w = d.optInt("w", 0)
                             val h = d.optInt("h", 0)
@@ -573,6 +585,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab.url = url
                 tab.pageHost = hostOf(url)
+                if (inPage?.tab === tab) closeInPage(false)
                 NetBoost.prewarm(tab.pageHost)
                 tab.loading = true
                 synchronized(tab.media) { tab.media.clear() }
@@ -751,6 +764,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchTo(tab: Tab) {
+        if (inPage != null && inPage?.tab !== tab) closeInPage(true)
         val prev = current
         if (prev != null && prev !== tab && tabs.contains(prev)) {
             captureThumb(prev)
@@ -1128,49 +1142,127 @@ class MainActivity : AppCompatActivity() {
 
     private fun onLongPress(tab: Tab): Boolean {
         val r = tab.webView.hitTestResult
-        val extra = r.extra ?: return false
-        when (r.type) {
+        val type = r.type
+        val extra = r.extra
+        if (type != WebView.HitTestResult.IMAGE_TYPE && type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE &&
+            type != WebView.HitTestResult.SRC_ANCHOR_TYPE
+        ) return false
+        // the start page's own shortcuts keep their menu
+        if (type == WebView.HitTestResult.SRC_ANCHOR_TYPE && isHomeUrl(tab.url) && extra != null) {
+            if (extra.startsWith("pj://")) return true
+            val sc = ShortcutStore.find(this, extra)
+            if (sc != null) { shortcutMenu(sc); return true }
+        }
+        // ask the page what is really under the finger: a link, an image, or both (video thumbnail)
+        val wv = tab.webView
+        val pw = wv as? PJWebView
+        val fx = if (wv.width > 0) (pw?.lastX ?: (wv.width / 2f)) / wv.width else 0.5f
+        val fy = if (wv.height > 0) (pw?.lastY ?: (wv.height / 2f)) / wv.height else 0.5f
+        wv.evaluateJavascript(LinkMenu.js(fx, fy)) { raw ->
+            val hit = LinkMenu.parse(raw)
+            if (hit != null && (hit.hasLink || hit.hasImage || hit.vsrc.startsWith("http"))) LinkMenu.show(linkHost, hit, tab.title)
+            else if (extra != null) legacyLongPress(tab, type, extra)
+        }
+        return true
+    }
+
+    /** Simple menus, used only if the page cannot tell what is under the finger. */
+    private fun legacyLongPress(tab: Tab, type: Int, extra: String) {
+        when (type) {
             WebView.HitTestResult.IMAGE_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
                 if (!extra.startsWith("http")) {
                     Toast.makeText(this, "Can't download this inline image", Toast.LENGTH_SHORT).show()
-                    return true
+                    return
                 }
                 AlertDialog.Builder(this)
                     .setItems(arrayOf("Download image", "Open image in new tab", "Copy image link")) { _, i ->
                         when (i) {
-                            0 -> {
-                                download(SniffedMedia(extra, MediaKind.IMAGE, MediaSniffer.nameFor(extra, MediaKind.IMAGE, ""), tab.url), tab)
-                                announceDownloads(1)
-                            }
+                            0 -> linkHost.downloadImage(extra)
                             1 -> createTab(extra)
                             2 -> copyText(extra)
                         }
                     }.show()
-                return true
             }
             WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
-                if (isHomeUrl(tab.url)) {
-                    if (extra.startsWith("pj://")) return true
-                    val sc = ShortcutStore.find(this, extra)
-                    if (sc != null) { shortcutMenu(sc); return true }
-                }
                 AlertDialog.Builder(this)
                     .setItems(arrayOf("Open in new tab", "Open in private tab", "Download link", "Copy link")) { _, i ->
                         when (i) {
                             0 -> createTab(extra)
                             1 -> createTab(extra, true)
-                            2 -> {
-                                val kind = MediaSniffer.classify(extra) ?: MediaKind.OTHER
-                                download(SniffedMedia(extra, kind, Naming.fromUrl(extra), tab.url), tab)
-                                announceDownloads(1)
-                            }
+                            2 -> linkHost.downloadLink(extra)
                             3 -> copyText(extra)
                         }
                     }.show()
-                return true
             }
         }
-        return false
+    }
+
+    private val linkHost = object : LinkHost {
+        override val activity: android.app.Activity get() = this@MainActivity
+        override fun openTab(url: String, incognito: Boolean, background: Boolean) {
+            val prev = current
+            createTab(url, incognito)
+            if (background && prev != null) switchTo(prev)
+        }
+        override fun copy(text: String) = copyText(text)
+        override fun share(text: String) = omniHost.share(text)
+        override fun downloadLink(url: String) {
+            val tab = current
+            val kind = MediaSniffer.classify(url) ?: MediaKind.OTHER
+            download(SniffedMedia(url, kind, Naming.fromUrl(url), tab?.url ?: ""), tab)
+            announceDownloads(1)
+        }
+        override fun downloadImage(url: String) {
+            val tab = current
+            download(SniffedMedia(url, MediaKind.IMAGE, MediaSniffer.nameFor(url, MediaKind.IMAGE, ""), tab?.url ?: ""), tab)
+            announceDownloads(1)
+        }
+        override fun canPlayInPj(url: String) = playableByPjPlayer(url)
+        override fun playInPj(url: String, floating: Boolean) {
+            val tab = current ?: return
+            openInPjPlayer(tab, VideoInfo(url, 0L, tab.title, tab.url), floating)
+        }
+    }
+
+    // ------------------------------------------------------------------ address bar: overlay, long-press menu, site details
+
+    private lateinit var omnibox: Omnibox
+
+    private val omniHost = object : OmniHost {
+        override val activity: android.app.Activity get() = this@MainActivity
+        override fun pageUrl(): String = current?.let { it.webView.url ?: it.url }?.takeUnless { isHomeUrl(it) } ?: ""
+        override fun pageTitle(): String = current?.title ?: ""
+        override fun isIncognito(): Boolean = current?.incognito == true
+        override fun navigate(text: String) = go(text)
+        override fun newTab(textOrUrl: String?) { createTab(if (textOrUrl == null) Prefs.home else resolveInput(textOrUrl.trim())) }
+        override fun history(): List<Entry> = history.list()
+        override fun bookmarks(): List<Entry> = bookmarks.list()
+        override fun copy(text: String) = copyText(text)
+        override fun share(text: String) {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share link"))
+        }
+    }
+
+    /** Press and hold the address bar: copy / share the address, or paste something and go there. */
+    private fun showAddressMenu() {
+        val url = omniHost.pageUrl()
+        val clip = try { (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.text?.toString() } catch (_: Exception) { null }
+        val pm = PopupMenu(this, urlBar)
+        if (url.isNotEmpty()) {
+            pm.menu.add(0, 1, 1, "Copy link")
+            pm.menu.add(0, 2, 2, "Share link")
+        }
+        if (!clip.isNullOrBlank()) pm.menu.add(0, 3, 3, "Paste and go")
+        if (pm.menu.size() == 0) return
+        pm.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> copyText(url)
+                2 -> omniHost.share(url)
+                3 -> go(clip ?: "")
+            }
+            true
+        }
+        pm.show()
     }
 
     private fun copyText(text: String) {
@@ -1420,7 +1512,7 @@ class MainActivity : AppCompatActivity() {
     private fun playableByPjPlayer(src: String): Boolean =
         src.startsWith("http", ignoreCase = true) && !src.substringBefore('?').lowercase().endsWith(".mpd")
 
-    private fun openInPjPlayer(tab: Tab, info: VideoInfo, pip: Boolean = false) {
+    private fun openInPjPlayer(tab: Tab, info: VideoInfo, pip: Boolean = false, keepPos: Boolean = false) {
         tab.webView.evaluateJavascript(Scripts.PAUSE_ALL, null)
         internalNav = true
         playerLauncher.launch(
@@ -1428,7 +1520,7 @@ class MainActivity : AppCompatActivity() {
                 .putExtra("uri", info.src).putExtra("kind", MediaKind.VIDEO.name).putExtra("title", info.title)
                 .putExtra("referer", info.ref ?: tab.url).putExtra("ua", tab.webView.settings.userAgentString)
                 .putExtra("cookie", CookieManager.getInstance().getCookie(info.src))
-                .putExtra("start", if (Prefs.continueWebPos && info.posMs >= 3000) info.posMs else -1L)
+                .putExtra("start", if ((Prefs.continueWebPos || keepPos) && info.posMs >= 3000) info.posMs else -1L)
                 .putExtra("pip", pip)
         )
     }
@@ -1467,6 +1559,68 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------ floating "Play in PJ Player" button
+
+    // ------------------------------------------------------------------ PJ Player inside the web page (replaces the site's player)
+
+    private var inPage: InPagePlayer? = null
+
+    private fun closeInPage(restoreWeb: Boolean) {
+        val ip = inPage ?: return
+        inPage = null
+        ip.close(restoreWeb)
+    }
+
+    private fun onVideoRect(tab: Tab, d: JSONObject) {
+        if (!Prefs.inPagePlayer || tab !== current || customView != null || tabSwitcher.visibility == View.VISIBLE || omnibox.isOpen) return
+        val vw = d.optDouble("vw", 0.0)
+        val vh = d.optDouble("vh", 0.0)
+        if (vw <= 0 || vh <= 0 || container.width == 0 || container.height == 0) return
+        val root = findViewById<View>(R.id.mainUi).parent as ViewGroup
+        val cl = IntArray(2); container.getLocationInWindow(cl)
+        val rl = IntArray(2); root.getLocationInWindow(rl)
+        val ox = (cl[0] - rl[0]).toFloat()
+        val oy = (cl[1] - rl[1]).toFloat()
+        val sx = container.width / vw
+        val sy = container.height / vh
+        val x = (d.optDouble("x") * sx + ox).toFloat()
+        val y = (d.optDouble("y") * sy + oy).toFloat()
+        val w = (d.optDouble("w") * sx).toFloat()
+        val h = (d.optDouble("h") * sy).toFloat()
+        val moving = d.optBoolean("moving")
+        val ip = inPage
+        if (ip != null) {
+            if (ip.tab !== tab) return
+            if (moving) ip.hideForMove() else ip.place(x, y, w, h, oy, oy + container.height)
+            return
+        }
+        if (moving || tab.embedClosedFor == tab.url) return
+        val host = hostOf(tab.url)
+        if (noPjPlayerHosts.any { host == it || host.endsWith(".$it") }) return
+        val i = d.optJSONObject("i") ?: return
+        val live = i.optBoolean("live")
+        val main = VideoInfo(
+            i.optString("src"), if (live) 0L else (i.optDouble("pos", 0.0) * 1000).toLong(),
+            i.optString("title"), i.optString("ref").ifBlank { null }
+        )
+        val pick = pickPjSource(tab, main) ?: bestSniffedStream(tab)?.let { VideoInfo(it.url, main.posMs, main.title, main.ref) } ?: return
+        val p = InPagePlayer(
+            this, root, tab, pick.src, pick.posMs, pick.ref ?: tab.url,
+            onClosed = { restore ->
+                if (inPage?.tab === tab) inPage = null
+                if (restore) {
+                    tab.embedClosedFor = tab.url
+                    tab.webView.evaluateJavascript("window.__pjEmbedApply&&window.__pjEmbedApply(false)", null)
+                }
+            },
+            onFullscreen = { pos ->
+                closeInPage(true)
+                openInPjPlayer(tab, VideoInfo(pick.src, pos, pick.title, pick.ref), false, true)
+            }
+        )
+        inPage = p
+        p.place(x, y, w, h, oy, oy + container.height)
+        tab.webView.evaluateJavascript("window.__pjEmbedApply&&window.__pjEmbedApply(true)", null)
+    }
 
     private var pjChip: View? = null
     private var chipTab: Tab? = null
@@ -1647,6 +1801,7 @@ class MainActivity : AppCompatActivity() {
             cb.onCustomViewHidden()
             return
         }
+        closeInPage(true)
         customView = view
         pjChip?.visibility = View.GONE
         customViewCallback = cb
