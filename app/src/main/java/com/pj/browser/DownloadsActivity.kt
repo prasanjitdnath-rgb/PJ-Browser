@@ -50,7 +50,8 @@ class DownloadsActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                DownloadEngine.tasks.collect { tasks ->
+                DownloadEngine.tasks.collect { all ->
+                    val tasks = all.filter { !it.temp }
                     adapter.submitList(tasks.reversed())
                     empty.visibility = if (tasks.isEmpty()) View.VISIBLE else View.GONE
                 }

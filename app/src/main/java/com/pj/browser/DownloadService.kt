@@ -54,7 +54,7 @@ class DownloadService : Service() {
         val active = list.filter { it.state == DlState.RUNNING || it.state == DlState.QUEUED }
         active.forEach { seenActive.add(it.id) }
 
-        list.filter { (it.state == DlState.DONE || it.state == DlState.FAILED) && it.id in seenActive && finished.add(it.id) }
+        list.filter { !it.temp && (it.state == DlState.DONE || it.state == DlState.FAILED) && it.id in seenActive && finished.add(it.id) }
             .forEach { notifyResult(it) }
 
         if (active.isEmpty()) {

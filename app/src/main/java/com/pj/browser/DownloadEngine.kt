@@ -83,20 +83,28 @@ object DownloadEngine {
             .build()
     }
 
+    private const val TEMP_DIR = "pj_temp"
+
     fun init(context: Context) {
         app = context.applicationContext
         load()
+        purgeTemp()
+    }
+
+    /** Removes leftovers of temporary play-only copies (e.g. the app was closed while a video was still playing). */
+    fun purgeTemp() {
+        try { File(app.cacheDir, TEMP_DIR).deleteRecursively() } catch (_: Exception) {}
     }
 
     // ---------- public API ----------
 
     fun enqueue(
         url: String, name: String?, kind: MediaKind,
-        referer: String?, userAgent: String?, cookie: String?, audioOnly: Boolean = false
+        referer: String?, userAgent: String?, cookie: String?, audioOnly: Boolean = false, temp: Boolean = false
     ): Long {
         synchronized(lock) {
             _tasks.value.firstOrNull {
-                it.url == url && it.audioOnly == audioOnly && (it.state == DlState.QUEUED || it.state == DlState.RUNNING || it.state == DlState.PAUSED)
+                it.url == url && it.audioOnly == audioOnly && it.temp == temp && (it.state == DlState.QUEUED || it.state == DlState.RUNNING || it.state == DlState.PAUSED)
             }?.let { return it.id }
         }
         val local = url.startsWith("content:") || url.startsWith("file:")
@@ -107,7 +115,7 @@ object DownloadEngine {
         }
         val task = DownloadTask(
             id = idGen.incrementAndGet(), url = url, fileName = fileName, kind = kind,
-            referer = referer, userAgent = userAgent, cookie = cookie, isHls = hls, audioOnly = audioOnly
+            referer = referer, userAgent = userAgent, cookie = cookie, isHls = hls, audioOnly = audioOnly, temp = temp
         )
         synchronized(lock) { _tasks.value = _tasks.value + task }
         persist()
@@ -153,7 +161,7 @@ object DownloadEngine {
 
     /** Latest task (any state) for a URL, or null. */
     fun taskFor(url: String, audioOnly: Boolean = false): DownloadTask? =
-        _tasks.value.lastOrNull { it.url == url && it.audioOnly == audioOnly }
+        _tasks.value.lastOrNull { it.url == url && it.audioOnly == audioOnly && !it.temp }
 
     // ---------- internals ----------
 
@@ -190,7 +198,7 @@ object DownloadEngine {
         var started = false
         synchronized(lock) {
             var running = _tasks.value.count { it.state == DlState.RUNNING }
-            for (t in _tasks.value.filter { it.state == DlState.QUEUED }) {
+            for (t in _tasks.value.filter { it.state == DlState.QUEUED }.sortedByDescending { it.temp }) { // a copy the player is waiting for goes first
                 if (running >= Prefs.maxParallel) break
                 running++
                 start(t.id)
@@ -709,7 +717,13 @@ object DownloadEngine {
         val kind = kindOverride ?: t.kind
         val size = part.length()
         val mime = mimeOverride ?: Naming.mimeFor(name, ctype, kind)
-        val uri = Storage.save(app, part, name, mime, kind)
+        val uri = if (t.temp) {
+            // only for playing: keep it in the app cache (not in Movies / Downloads); the player removes it when it closes
+            val dir = File(app.cacheDir, TEMP_DIR).apply { mkdirs() }
+            val f = File(dir, "${id}_" + Naming.sanitize(name))
+            if (!part.renameTo(f)) part.copyTo(f, true)
+            Uri.fromFile(f).toString()
+        } else Storage.save(app, part, name, mime, kind)
         part.delete()
         metaFile(id).delete()
         update(id) {
@@ -725,7 +739,7 @@ object DownloadEngine {
 
     private fun persist() {
         val arr = JSONArray()
-        _tasks.value.forEach { t ->
+        _tasks.value.filter { !it.temp }.forEach { t ->
             arr.put(JSONObject().apply {
                 put("id", t.id); put("url", t.url); put("name", t.fileName); put("kind", t.kind.name)
                 put("ref", t.referer ?: ""); put("ua", t.userAgent ?: ""); put("cookie", t.cookie ?: "")

@@ -82,6 +82,8 @@ object Prefs {
 
     val restoreSession: Boolean get() = bool("restore_session", true)
     val searchSuggest: Boolean get() = bool("search_suggest", true)
+    val slowBoost: Boolean get() = bool("slow_boost", true)           // adapt page loading to a slow connection
+    val inPageMini: Boolean get() = bool("in_page_mini", true)        // in-page player floats as a mini window when the page is scrolled away
     val inPagePlayer: Boolean get() = bool("in_page_player", false)   // replace the website's player with PJ Player inside the page
 
     // password manager

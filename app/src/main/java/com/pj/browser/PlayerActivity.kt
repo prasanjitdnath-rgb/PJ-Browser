@@ -1,7 +1,13 @@
 package com.pj.browser
 
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.drawable.Icon
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -28,6 +34,7 @@ import androidx.annotation.OptIn
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -133,6 +140,13 @@ class PlayerActivity : AppCompatActivity() {
     )
     private val resizeNames = arrayOf("Fit to screen", "Stretch", "Zoom / crop")
 
+    /** Play / pause button shown inside the floating (picture-in-picture) window. */
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_PIP_TOGGLE) togglePlay()
+        }
+    }
+
     private val subPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) addSubtitle(uri)
     }
@@ -164,6 +178,7 @@ class PlayerActivity : AppCompatActivity() {
         setContentView(R.layout.activity_player)
         Anim.pressAll(findViewById(android.R.id.content))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
         setupFullscreen()
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -274,6 +289,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) dubber?.flush()
                 btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+                updatePipActions()
                 if (isPlaying) scheduleHide() else { handler.removeCallbacks(hideControls); if (!locked) setControls(true) }
             }
 
@@ -374,6 +390,10 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             pip.setOnClickListener { enterPip() }
         }
+
+        val dl = findViewById<ImageButton>(R.id.btnDownload)
+        if (!srcUri.startsWith("http", ignoreCase = true) || intent.getStringExtra("kind") == MediaKind.IMAGE.name) dl.visibility = View.GONE
+        else dl.setOnClickListener { downloadCurrent(); scheduleHide() }
 
         qualityChip = findViewById(R.id.qualityChip)
         qualityChip.setOnClickListener { v -> showQualityMenu(v); scheduleHide() }
@@ -683,12 +703,14 @@ class PlayerActivity : AppCompatActivity() {
     private fun startDownloadFallback(): Boolean {
         if (dlTaskId >= 0 || !srcUri.startsWith("http")) return false
         val kind = try { MediaKind.valueOf(intent.getStringExtra("kind") ?: "VIDEO") } catch (_: Exception) { MediaKind.VIDEO }
+        // temp = true: the copy lives only in the app's cache folder (not in Movies / Downloads, not in the Downloads list)
+        // and is deleted again as soon as this player closes
         dlTaskId = DownloadEngine.enqueue(
             srcUri, intent.getStringExtra("title"), kind,
-            intent.getStringExtra("referer"), intent.getStringExtra("ua"), intent.getStringExtra("cookie")
+            intent.getStringExtra("referer"), intent.getStringExtra("ua"), intent.getStringExtra("cookie"), temp = true
         )
         findViewById<View>(R.id.errorRetry).visibility = View.GONE
-        showError("This site does not allow direct streaming.\nDownloading it so it can play...")
+        showError("This site does not allow direct streaming.\nLoading it into temporary storage so it can play...")
         handler.postDelayed(dlPoll, 700)
         return true
     }
@@ -705,18 +727,37 @@ class PlayerActivity : AppCompatActivity() {
                     p.setMediaItem(MediaItem.fromUri(Uri.parse(t.savedUri)))
                     p.prepare()
                     p.play()
-                    Toast.makeText(this@PlayerActivity, "Playing the downloaded copy", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@PlayerActivity, "Playing a temporary copy (removed when you close the player)", Toast.LENGTH_SHORT).show()
                 }
                 t.state == DlState.FAILED || t.state == DlState.CANCELED || t.note?.contains("live", ignoreCase = true) == true -> {
-                    if (t.note?.contains("live", ignoreCase = true) == true) DownloadEngine.remove(t.id, true)
+                    DownloadEngine.remove(t.id, true)
                     findViewById<View>(R.id.errorRetry).visibility = View.VISIBLE
                     showError("Couldn't play this video")
                 }
                 else -> {
                     val pct = if (t.total > 0) " " + (t.downloaded * 100 / t.total).coerceIn(0, 100) + "%" else ""
-                    errorText?.text = "This site does not allow direct streaming.\nDownloading it so it can play...$pct"
+                    errorText?.text = "This site does not allow direct streaming.\nLoading it into temporary storage so it can play...$pct"
                     handler.postDelayed(this, 700)
                 }
+            }
+        }
+    }
+
+    /** The download button: saves the video / music being played with Media Download (Movies / Music > PJ Browser). */
+    private fun downloadCurrent() {
+        val kind = try { MediaKind.valueOf(intent.getStringExtra("kind") ?: "VIDEO") } catch (_: Exception) { MediaKind.VIDEO }
+        val old = DownloadEngine.taskFor(srcUri)
+        when {
+            old?.state == DlState.DONE && !old.savedUri.isNullOrEmpty() && readable(old.savedUri!!) ->
+                Toast.makeText(this, "Already downloaded", Toast.LENGTH_SHORT).show()
+            old != null && (old.state == DlState.RUNNING || old.state == DlState.QUEUED) ->
+                Toast.makeText(this, "Already downloading - see Downloads", Toast.LENGTH_SHORT).show()
+            else -> {
+                DownloadEngine.enqueue(
+                    srcUri, resumeTitle.ifBlank { null }, kind,
+                    intent.getStringExtra("referer"), intent.getStringExtra("ua"), intent.getStringExtra("cookie")
+                )
+                Toast.makeText(this, "Download started - see Downloads", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -957,14 +998,32 @@ class PlayerActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ picture in picture
 
-    private fun enterPip() {
-        if (Build.VERSION.SDK_INT < 26) return
+    @androidx.annotation.RequiresApi(26)
+    private fun pipParams(): PictureInPictureParams {
         val vs = player?.videoSize
         val ratio = if (vs != null && vs.width > 0 && vs.height > 0) (vs.width.toFloat() / vs.height).coerceIn(0.42f, 2.38f) else 16f / 9f
-        try {
-            enterPictureInPictureMode(
-                PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000)).build()
+        val playing = player?.isPlaying == true
+        val action = RemoteAction(
+            Icon.createWithResource(this, if (playing) R.drawable.ic_pip_pause else R.drawable.ic_pip_play),
+            if (playing) "Pause" else "Play", if (playing) "Pause" else "Play",
+            PendingIntent.getBroadcast(
+                this, 0, Intent(ACTION_PIP_TOGGLE).setPackage(packageName),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+        )
+        return PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000)).setActions(listOf(action)).build()
+    }
+
+    /** Keeps the play / pause button of the floating window in step with the player. */
+    private fun updatePipActions() {
+        if (Build.VERSION.SDK_INT < 26 || !inPip) return
+        try { setPictureInPictureParams(pipParams()) } catch (_: Exception) {}
+    }
+
+    private fun enterPip() {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
+            enterPictureInPictureMode(pipParams())
         } catch (_: Exception) {
             Toast.makeText(this, "Picture-in-picture is not available", Toast.LENGTH_SHORT).show()
         }
@@ -974,6 +1033,7 @@ class PlayerActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         setControls(!inPip)
+        if (inPip) updatePipActions()
     }
 
     // ------------------------------------------------------------------ resume / lifecycle
@@ -997,6 +1057,7 @@ class PlayerActivity : AppCompatActivity() {
         if (!inPip) player?.pause()
     }
 
+    @OptIn(UnstableApi::class)
     override fun onDestroy() {
         dubber?.release()
         dubber = null
@@ -1004,6 +1065,17 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacksAndMessages(null)
         player?.release()
         player = null
+        try { unregisterReceiver(pipReceiver) } catch (_: Exception) {}
+        // nothing stays behind: the temporary play-only copy and the streaming cache of this video are removed
+        if (dlTaskId >= 0) DownloadEngine.remove(dlTaskId, true)
+        if (srcUri.startsWith("http")) {
+            val key = srcUri
+            Bg.io.execute { try { PlayerCache.get(applicationContext)?.removeResource(key) } catch (_: Throwable) {} }
+        }
         super.onDestroy()
+    }
+
+    companion object {
+        private const val ACTION_PIP_TOGGLE = "com.pj.browser.PIP_TOGGLE"
     }
 }

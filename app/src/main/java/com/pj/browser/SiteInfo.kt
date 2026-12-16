@@ -6,13 +6,18 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.format.DateFormat
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,7 +31,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The panel that opens when you tap the lock in the address bar: is the connection secure, who owns the certificate,
- * which server (IP address, country, hosting provider) the site runs on, cookies and when you last visited it.
+ * which server (IP address, country, hosting provider) the site runs on, when the domain was created / updated / expires,
+ * the registrar, the domain contacts, cookies and when you last visited it. The X button closes it.
  */
 object SiteInfo {
 
@@ -79,7 +85,7 @@ object SiteInfo {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
     }
 
-    private fun setSub(act: Activity, tv: TextView, text: String) = act.runOnUiThread {
+    private fun setSub(act: Activity, tv: TextView, text: CharSequence) = act.runOnUiThread {
         tv.visibility = View.VISIBLE
         tv.text = text
     }
@@ -99,21 +105,43 @@ object SiteInfo {
         val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         val dp = act.resources.displayMetrics.density
 
-        // header: the site
-        box.addView(TextView(act).apply {
+        // header: logo + site name centred together, X button at the right
+        val head = FrameLayout(act)
+        val title = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding((56 * dp).toInt(), (20 * dp).toInt(), (56 * dp).toInt(), (14 * dp).toInt())
+        }
+        val fav = Favicons.file(act, host)?.let { try { android.graphics.BitmapFactory.decodeFile(it.path) } catch (_: Throwable) { null } }
+        title.addView(ImageView(act).apply {
+            if (fav != null) setImageBitmap(fav) else {
+                setImageResource(R.drawable.ic_globe)
+                imageTintList = ColorStateList.valueOf(color(act, android.R.attr.textColorSecondary))
+            }
+            layoutParams = LinearLayout.LayoutParams((30 * dp).toInt(), (30 * dp).toInt()).apply { marginEnd = (12 * dp).toInt() }
+        })
+        title.addView(TextView(act).apply {
             text = host
             textSize = 24f
-            gravity = Gravity.CENTER
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(color(act, android.R.attr.textColorPrimary))
-            setPadding(0, (22 * dp).toInt(), 0, (14 * dp).toInt())
-            val fav = Favicons.file(act, host)?.let { try { android.graphics.BitmapFactory.decodeFile(it.path) } catch (_: Throwable) { null } }
-            if (fav != null) {
-                val d = android.graphics.drawable.BitmapDrawable(act.resources, fav)
-                d.setBounds(0, 0, (30 * dp).toInt(), (30 * dp).toInt())
-                setCompoundDrawables(d, null, null, null)
-                compoundDrawablePadding = (12 * dp).toInt()
-            }
         })
+        head.addView(title, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        head.addView(ImageButton(act).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = ColorStateList.valueOf(color(act, android.R.attr.textColorPrimary))
+            val tv = TypedValue()
+            act.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+            setBackgroundResource(tv.resourceId)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+            contentDescription = "Close"
+            setOnClickListener { dlg.dismiss() }
+        }, FrameLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt(), Gravity.TOP or Gravity.END).apply {
+            topMargin = (14 * dp).toInt(); marginEnd = (8 * dp).toInt()
+        })
+        box.addView(head)
 
         // connection + certificate
         val issuer = cert?.issuedBy?.let { it.oName?.takeIf { s -> s.isNotBlank() } ?: it.cName }
@@ -136,6 +164,18 @@ object SiteInfo {
                 owner != null -> owner
                 else -> "Not named by the certificate (domain-validated). Tap for the domain registration (WHOIS)."
             }) { dlg.dismiss(); openUrl("https://who.is/whois/$host") }.root)
+
+        // domain registration (RDAP): dates, registrar, contacts - filled in a moment
+        val showDomain = DomainInfo.registrable(host).isNotEmpty()
+        val datesRow = row(act, R.drawable.ic_event, "Domain dates", "Looking up...")
+        val registrarRow = row(act, R.drawable.ic_business, "Registrar", "Looking up...")
+        val contactsRow = row(act, R.drawable.ic_contacts, "Domain contacts", "Looking up...")
+        if (showDomain) {
+            listOf(datesRow, registrarRow, contactsRow).forEach {
+                it.sub.setTextIsSelectable(true)
+                box.addView(divider(act)); box.addView(it.root)
+            }
+        }
 
         // server: IP address, location, provider (filled in a moment)
         val ipRow = row(act, R.drawable.ic_dns, "IP address", "Looking up...")
@@ -200,7 +240,44 @@ object SiteInfo {
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
         scroll.setBackgroundResource(R.drawable.bg_menu)
+        dlg.setCanceledOnTouchOutside(true)
         dlg.show()
+
+        if (showDomain) Thread({
+            val d = try { DomainInfo.lookup(host) } catch (_: Exception) { null }
+            if (d == null) {
+                val none = "Not available for this site (the registry did not answer)"
+                setSub(act, datesRow.sub, none); setSub(act, registrarRow.sub, none); setSub(act, contactsRow.sub, none)
+                return@Thread
+            }
+            fun line(label: String, v: String?) = "$label: ${v?.takeIf { it.isNotBlank() } ?: "-"}"
+            setSub(act, datesRow.sub, listOf(line("Created", d.created), line("Updated", d.updated), line("Expires", d.expires)).joinToString("\n"))
+            val reg = ArrayList<String>()
+            reg.add(d.registrarName.ifBlank { "Not published" })
+            if (d.registrarIana.isNotBlank()) reg.add("IANA ID: ${d.registrarIana}")
+            if (d.registrarUrl.isNotBlank()) reg.add(d.registrarUrl)
+            if (d.registrarEmail.isNotBlank()) reg.add(d.registrarEmail)
+            if (d.registrarPhone.isNotBlank()) reg.add(d.registrarPhone)
+            setSub(act, registrarRow.sub, reg.joinToString("\n"))
+            if (d.contacts.isEmpty()) {
+                setSub(act, contactsRow.sub, "Hidden by the registry (privacy protection)")
+            } else {
+                val sb = SpannableStringBuilder()
+                d.contacts.forEachIndexed { i, c ->
+                    if (i > 0) sb.append("\n\n")
+                    val start = sb.length
+                    sb.append(c.role)
+                    sb.setSpan(StyleSpan(android.graphics.Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val who = listOf(c.name, c.org).filter { it.isNotBlank() }.distinct().joinToString(" - ")
+                    if (who.isNotBlank()) sb.append("\n").append(who)
+                    val place = if (c.country.isNotBlank() && c.address.contains(c.country, true)) c.address else listOf(c.address, c.country).filter { it.isNotBlank() }.joinToString(", ")
+                    if (place.isNotBlank()) sb.append("\n").append(place)
+                    if (c.email.isNotBlank()) sb.append("\n").append(c.email)
+                    if (c.phone.isNotBlank()) sb.append("\n").append(c.phone)
+                }
+                setSub(act, contactsRow.sub, sb)
+            }
+        }, "site-domain").apply { isDaemon = true; start() }
 
         Thread({
             try {
