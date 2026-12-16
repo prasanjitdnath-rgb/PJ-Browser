@@ -32,6 +32,7 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     var embedClosedFor: String = ""        // page on which the user sent the in-page PJ Player back to the site's own player
     var pendingRestore: SavedTab? = null   // restored tab that has not been opened yet (loads when first shown)
     @Volatile var pageHost: String = ""    // host of the page being shown (for third-party ad checks)
+    var slowScripted: Boolean = false      // the slow-connection page script was already injected into this page
     var chipSeen: Int = 0                  // number of playable videos the PJ Player button was last shown for
     var vinfo: VInfo? = null               // last playing <video> reported by any frame of this tab
     var pendingCred: PendingCred? = null   // login just typed, waiting to see if it worked
@@ -55,7 +56,9 @@ data class DownloadTask(
     val isHls: Boolean = false,
     val speedBps: Long = 0,
     val audioOnly: Boolean = false,
-    val note: String? = null
+    val note: String? = null,
+    /** Temporary copy made only so the built-in player can play a stream the site does not allow to stream: kept in the app cache, never listed in Downloads, deleted when the player closes. */
+    val temp: Boolean = false
 )
 
 /** Shared single-thread executor for small background jobs (history, favicons). */

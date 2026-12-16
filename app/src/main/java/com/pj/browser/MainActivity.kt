@@ -587,6 +587,8 @@ class MainActivity : AppCompatActivity() {
                 tab.pageHost = hostOf(url)
                 if (inPage?.tab === tab) closeInPage(false)
                 NetBoost.prewarm(tab.pageHost)
+                NetBoost.pageStarted()
+                tab.slowScripted = false
                 tab.loading = true
                 synchronized(tab.media) { tab.media.clear() }
                 // text first: hold network images back until the page is mostly loaded
@@ -597,8 +599,10 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 tab.url = url
                 tab.loading = false
+                tab.slowScripted = false
                 passFlow.pageFinished(tab)
                 scheduleSessionSave()
+                NetBoost.pageFinished()
                 NetBoost.prewarmLinks(view)
                 if (url.startsWith("https://accounts.google.com/gsi/transform") && tab.opener == null) {
                     // this helper page only works inside a sign-in pop-up; if it ended up alone, don't leave the user stranded
@@ -638,7 +642,10 @@ class MainActivity : AppCompatActivity() {
 
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
-                if (newProgress >= 65 && view.settings.blockNetworkImage) view.settings.blockNetworkImage = false
+                // text first; on a slow connection the pictures wait until the page is almost complete so they do not slow the text down
+                val imgAt = if (NetBoost.isSlow(this@MainActivity)) 92 else 65
+                if (newProgress >= imgAt && view.settings.blockNetworkImage) view.settings.blockNetworkImage = false
+                if (newProgress in 15..60 && NetBoost.isSlow(this@MainActivity) && !tab.slowScripted) { tab.slowScripted = true; view.evaluateJavascript(NetBoost.SLOW_JS, null) }
                 if (tab !== current) return
                 progress.progress = newProgress
                 progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
@@ -1429,7 +1436,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
-        scope.launch { DownloadEngine.tasks.collect { adapter.submitTasks(it) } }
+        scope.launch { DownloadEngine.tasks.collect { adapter.submitTasks(it.filter { t -> !t.temp }) } }
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
         list.layoutParams.height = if (all.size > 4) dp(380) else ViewGroup.LayoutParams.WRAP_CONTENT
