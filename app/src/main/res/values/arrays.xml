@@ -7,6 +7,16 @@
         <item>bing</item><item>google</item><item>ddg</item><item>yahoo</item>
         <item>brave</item><item>yandex</item><item>ecosia</item><item>startpage</item><item>custom</item>
     </string-array>
+    <string-array name="adblock_names">
+        <item>Strong</item>
+        <item>Light</item>
+        <item>Off</item>
+    </string-array>
+    <string-array name="adblock_values">
+        <item>strong</item>
+        <item>light</item>
+        <item>off</item>
+    </string-array>
     <string-array name="text_size_names">
         <item>Small (85%)</item><item>Normal (100%)</item><item>Large (115%)</item><item>Larger (130%)</item><item>Huge (150%)</item>
     </string-array>
