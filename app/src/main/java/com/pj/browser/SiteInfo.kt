@@ -243,41 +243,47 @@ object SiteInfo {
         dlg.setCanceledOnTouchOutside(true)
         dlg.show()
 
-        if (showDomain) Thread({
+        fun loadDomain() {
+            for (r in listOf(datesRow, registrarRow, contactsRow)) { r.root.setOnClickListener(null); r.root.isClickable = false }
+            listOf(datesRow, registrarRow, contactsRow).forEach { setSub(act, it.sub, "Looking up...") }
+            Thread({
             val d = try { DomainInfo.lookup(host) } catch (_: Exception) { null }
-            if (d == null) {
-                val none = "Not available for this site (the registry did not answer)"
-                setSub(act, datesRow.sub, none); setSub(act, registrarRow.sub, none); setSub(act, contactsRow.sub, none)
-                return@Thread
-            }
-            fun line(label: String, v: String?) = "$label: ${v?.takeIf { it.isNotBlank() } ?: "-"}"
-            setSub(act, datesRow.sub, listOf(line("Created", d.created), line("Updated", d.updated), line("Expires", d.expires)).joinToString("\n"))
-            val reg = ArrayList<String>()
-            reg.add(d.registrarName.ifBlank { "Not published" })
-            if (d.registrarIana.isNotBlank()) reg.add("IANA ID: ${d.registrarIana}")
-            if (d.registrarUrl.isNotBlank()) reg.add(d.registrarUrl)
-            if (d.registrarEmail.isNotBlank()) reg.add(d.registrarEmail)
-            if (d.registrarPhone.isNotBlank()) reg.add(d.registrarPhone)
-            setSub(act, registrarRow.sub, reg.joinToString("\n"))
-            if (d.contacts.isEmpty()) {
-                setSub(act, contactsRow.sub, "Hidden by the registry (privacy protection)")
-            } else {
-                val sb = SpannableStringBuilder()
-                d.contacts.forEachIndexed { i, c ->
-                    if (i > 0) sb.append("\n\n")
-                    val start = sb.length
-                    sb.append(c.role)
-                    sb.setSpan(StyleSpan(android.graphics.Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    val who = listOf(c.name, c.org).filter { it.isNotBlank() }.distinct().joinToString(" - ")
-                    if (who.isNotBlank()) sb.append("\n").append(who)
-                    val place = if (c.country.isNotBlank() && c.address.contains(c.country, true)) c.address else listOf(c.address, c.country).filter { it.isNotBlank() }.joinToString(", ")
-                    if (place.isNotBlank()) sb.append("\n").append(place)
-                    if (c.email.isNotBlank()) sb.append("\n").append(c.email)
-                    if (c.phone.isNotBlank()) sb.append("\n").append(c.phone)
+                if (d == null) {
+                    val none = "Not available (" + DomainInfo.lastError.take(80).ifBlank { "no answer" } + "). Tap to try again."
+                    setSub(act, datesRow.sub, none); setSub(act, registrarRow.sub, none); setSub(act, contactsRow.sub, none)
+                act.runOnUiThread { listOf(datesRow, registrarRow, contactsRow).forEach { r -> r.root.setOnClickListener { loadDomain() }; r.sub.setOnClickListener { loadDomain() } } }
+                    return@Thread
                 }
-                setSub(act, contactsRow.sub, sb)
-            }
-        }, "site-domain").apply { isDaemon = true; start() }
+                fun line(label: String, v: String?) = "$label: ${v?.takeIf { it.isNotBlank() } ?: "-"}"
+                setSub(act, datesRow.sub, listOf(line("Created", d.created), line("Updated", d.updated), line("Expires", d.expires)).joinToString("\n"))
+                val reg = ArrayList<String>()
+                reg.add(d.registrarName.ifBlank { "Not published" })
+                if (d.registrarIana.isNotBlank()) reg.add("IANA ID: ${d.registrarIana}")
+                if (d.registrarUrl.isNotBlank()) reg.add(d.registrarUrl)
+                if (d.registrarEmail.isNotBlank()) reg.add(d.registrarEmail)
+                if (d.registrarPhone.isNotBlank()) reg.add(d.registrarPhone)
+                setSub(act, registrarRow.sub, reg.joinToString("\n"))
+                if (d.contacts.isEmpty()) {
+                    setSub(act, contactsRow.sub, "Hidden by the registry (privacy protection)")
+                } else {
+                    val sb = SpannableStringBuilder()
+                    d.contacts.forEachIndexed { i, c ->
+                        if (i > 0) sb.append("\n\n")
+                        val start = sb.length
+                        sb.append(c.role)
+                        sb.setSpan(StyleSpan(android.graphics.Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        val who = listOf(c.name, c.org).filter { it.isNotBlank() }.distinct().joinToString(" - ")
+                        if (who.isNotBlank()) sb.append("\n").append(who)
+                        val place = if (c.country.isNotBlank() && c.address.contains(c.country, true)) c.address else listOf(c.address, c.country).filter { it.isNotBlank() }.joinToString(", ")
+                        if (place.isNotBlank()) sb.append("\n").append(place)
+                        if (c.email.isNotBlank()) sb.append("\n").append(c.email)
+                        if (c.phone.isNotBlank()) sb.append("\n").append(c.phone)
+                    }
+                    setSub(act, contactsRow.sub, sb)
+                }
+            }, "site-domain").apply { isDaemon = true; start() }
+        }
+        if (showDomain) loadDomain()
 
         Thread({
             try {

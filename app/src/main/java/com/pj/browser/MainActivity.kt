@@ -20,6 +20,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -135,15 +136,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         Anim.pressAll(findViewById(android.R.id.content))
         buildPlayChip()
-        // the address bar opens the big search / address overlay; long-press copies the address; the lock shows site details
-        urlBar.isFocusable = false
-        urlBar.isFocusableInTouchMode = false
-        urlBar.isCursorVisible = false
-        omnibox = Omnibox(omniHost, findViewById<View>(R.id.mainUi).parent as ViewGroup)
-        urlBar.setOnClickListener { omnibox.open() }
-        urlBar.setOnLongClickListener { showAddressMenu(); true }
-        siteIcon.setOnClickListener { current?.let { t -> SiteInfo.show(this, t, history) { u -> createTab(u) } } }
-
         container = findViewById(R.id.webContainer)
         mainUi = findViewById(R.id.mainUi)
         topBar = findViewById(R.id.topBar)
@@ -157,6 +149,15 @@ class MainActivity : AppCompatActivity() {
         tabCount = findViewById(R.id.tabCount)
         tabSwitcher = findViewById(R.id.tabSwitcher)
         tabList = findViewById(R.id.tsList)
+        // the address bar opens the big search / address overlay; long-press copies the address; the lock shows site details
+        urlBar.isFocusable = false
+        urlBar.isFocusableInTouchMode = false
+        urlBar.isCursorVisible = false
+        omnibox = Omnibox(omniHost, findViewById<View>(R.id.mainUi).parent as ViewGroup)
+        urlBar.setOnClickListener { omnibox.open() }
+        urlBar.setOnLongClickListener { showAddressMenu(); true }
+        siteIcon.setOnClickListener { current?.let { t -> SiteInfo.show(this, t, history) { u -> createTab(u) } } }
+
         bookmarks = UrlStore(this, "bookmarks", 500)
         history = UrlStore(this, "history", 200)
 
@@ -233,6 +234,7 @@ class MainActivity : AppCompatActivity() {
                 val quick = now - lastBackPress < 1000
                 lastBackPress = now
                 when {
+                    inPage?.isFull == true -> inPage?.exitFull()
                     omnibox.isOpen -> omnibox.close()
                     tabSwitcher.visibility == View.VISIBLE -> closeTabSwitcher()
                     customView != null -> hideCustomView()
@@ -1571,6 +1573,20 @@ class MainActivity : AppCompatActivity() {
 
     private var inPage: InPagePlayer? = null
 
+    /** The in-page player went full screen (hide the system bars, keep the screen on) or came back into the page. */
+    private fun onInPageFull(full: Boolean) {
+        if (full) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            applyFullscreen()
+        }
+    }
+
     private fun closeInPage(restoreWeb: Boolean) {
         val ip = inPage ?: return
         inPage = null
@@ -1622,7 +1638,8 @@ class MainActivity : AppCompatActivity() {
             onFullscreen = { pos ->
                 closeInPage(true)
                 openInPjPlayer(tab, VideoInfo(pick.src, pos, pick.title, pick.ref), false, true)
-            }
+            },
+            onFullChanged = { full -> onInPageFull(full) }
         )
         inPage = p
         p.place(x, y, w, h, oy, oy + container.height)

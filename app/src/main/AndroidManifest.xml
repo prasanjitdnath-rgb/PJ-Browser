@@ -48,7 +48,6 @@
         <activity android:name=".LibraryActivity" android:exported="false" />
         <activity android:name=".SkipRulesActivity" android:exported="false" />
         <activity android:name=".PasswordsActivity" android:exported="false" />
-        <activity android:name=".DubProvidersActivity" android:exported="false" />
         <activity
             android:name=".PlayerActivity"
             android:supportsPictureInPicture="true"

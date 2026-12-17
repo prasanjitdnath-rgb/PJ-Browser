@@ -78,9 +78,7 @@ import kotlin.math.roundToInt
  */
 class PlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
-    private val dubTap = DubTap()
-    private var dubber: Dubber? = null
-    private lateinit var btnDub: ImageButton
+    private val levelTap = AudioLevelTap()
     private val handler = Handler(Looper.getMainLooper())
 
     private var speed = 1f
@@ -212,7 +210,7 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
         musicVisual = findViewById<MusicVisualizerView>(R.id.musicVisual).also {
-            it.levelSource = { dubTap.level }
+            it.levelSource = { levelTap.level }
             it.playingSource = { player?.isPlaying == true }
         }
         pipOnStart = intent.getBooleanExtra("pip", false)
@@ -255,7 +253,7 @@ class PlayerActivity : AppCompatActivity() {
         val selector = DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(15_000, 10_000, 25_000, 0.7f)) // switch down early, up carefully
         val factory = DefaultMediaSourceFactory(dataSource)
         val p = ExoPlayer.Builder(this)
-            .setRenderersFactory(DubRenderersFactory(this, dubTap))
+            .setRenderersFactory(LevelRenderersFactory(this, levelTap))
             .setMediaSourceFactory(factory)
             .setLoadControl(loadControl)
             .setTrackSelector(selector)
@@ -287,17 +285,11 @@ class PlayerActivity : AppCompatActivity() {
         findViewById<View>(R.id.errorRetry).setOnClickListener { retryNow() }
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying) dubber?.flush()
                 btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                 updatePipActions()
                 if (isPlaying) scheduleHide() else { handler.removeCallbacks(hideControls); if (!locked) setControls(true) }
             }
 
-            override fun onPositionDiscontinuity(
-                oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
-            ) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) dubber?.flush()
-            }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) { ResumeStore.clear(uri); if (!locked) setControls(true) }
@@ -364,8 +356,6 @@ class PlayerActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ controls
 
     private fun setupControls() {
-        btnDub = findViewById(R.id.btnDub)
-        btnDub.setOnClickListener { onDubClick(it); scheduleHide() }
         btnPlay.setOnClickListener { togglePlay() }
         findViewById<View>(R.id.btnRew).setOnClickListener { skip(-10_000) }
         findViewById<View>(R.id.btnFwd).setOnClickListener { skip(10_000) }
@@ -762,70 +752,6 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    // ------------------------------------------------------------------ live dubbing
-
-    private fun onDubClick(v: View) {
-        if (!DubProviders.hasAny()) {
-            AlertDialog.Builder(this)
-                .setTitle("Set up live dubbing")
-                .setMessage(
-                    "Live dubbing streams this video's sound to a speech-to-speech AI (OpenAI Realtime Translation, Gemini Live...) " +
-                        "and plays the translated Hindi or Bengali voice over it.\n\nAdd at least one provider with its API key. " +
-                        "While dubbing is on, the sound is sent to that service."
-                )
-                .setPositiveButton("Add provider") { _, _ -> startActivity(android.content.Intent(this, DubProvidersActivity::class.java)) }
-                .setNegativeButton("Cancel", null)
-                .show()
-            return
-        }
-        val pm = PopupMenu(this, v)
-        pm.menu.add(0, 1, 1, "Dub to Hindi")
-        pm.menu.add(0, 2, 2, "Dub to Bengali")
-        if (dubber != null) pm.menu.add(0, 3, 3, "Turn dubbing off")
-        pm.menu.add(0, 4, 4, "Providers & priority...")
-        pm.setOnMenuItemClickListener {
-            when (it.itemId) {
-                1 -> startDub("hi")
-                2 -> startDub("bn")
-                4 -> startActivity(android.content.Intent(this, DubProvidersActivity::class.java))
-                else -> stopDub()
-            }
-            true
-        }
-        pm.show()
-    }
-
-    private fun startDub(lang: String) {
-        if (DubProviders.active(lang).isEmpty()) {
-            Toast.makeText(
-                this,
-                if (lang == "bn") "No provider can speak Bengali yet - add Gemini Live or an OpenAI-style Realtime model" else "Add a speech-to-speech provider first",
-                Toast.LENGTH_LONG
-            ).show()
-            startActivity(android.content.Intent(this, DubProvidersActivity::class.java))
-            return
-        }
-        dubber?.release()
-        val d = Dubber(
-            applicationContext, dubTap,
-            { vol -> player?.volume = vol },
-            { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() },
-            lang
-        )
-        dubber = d
-        d.start()
-        btnDub.imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.pj_blue))
-        fx(if (lang == "bn") "Dubbing to Bengali - first voice in a few seconds" else "Dubbing to Hindi - first voice in a few seconds")
-    }
-
-    private fun stopDub() {
-        dubber?.release()
-        dubber = null
-        player?.volume = 1f
-        btnDub.imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-        fx("Dubbing off")
-    }
-
     private fun fx(text: String) {
         feedback.text = text
         feedback.visibility = View.VISIBLE
@@ -1059,8 +985,6 @@ class PlayerActivity : AppCompatActivity() {
 
     @OptIn(UnstableApi::class)
     override fun onDestroy() {
-        dubber?.release()
-        dubber = null
         saveProgress()
         handler.removeCallbacksAndMessages(null)
         player?.release()

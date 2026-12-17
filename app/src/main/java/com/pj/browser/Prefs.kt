@@ -93,8 +93,6 @@ object Prefs {
     // live HLS recording stops when the stream ends (safety limit: 3 hours)
     val liveRecordMinutes: Int get() = 180
 
-    // live dubbing (built-in player)
-    val dubDuck: Float get() = (str("dub_duck", "20").toIntOrNull() ?: 20).coerceIn(0, 100) / 100f
     val resume: Boolean get() = bool("resume_playback", true)
     val holdEnabled: Boolean get() = bool("hold_speed_enabled", true)
     val holdSpeed: Float get() = str("hold_speed", "3").toFloatOrNull() ?: 3f

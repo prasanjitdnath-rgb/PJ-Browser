@@ -281,22 +281,6 @@
             app:title="Saved passwords" />
     </PreferenceCategory>
 
-    <PreferenceCategory app:title="Live dubbing (built-in player)">
-        <Preference
-            app:icon="@drawable/ic_translate"
-            app:key="dub_providers"
-            app:summary="Speech-to-speech services (OpenAI Realtime, Gemini Live...): add, edit, remove and set the priority. If one fails the next one is used."
-            app:title="Dubbing providers" />
-        <ListPreference
-            app:defaultValue="20"
-            app:entries="@array/dub_duck_names"
-            app:entryValues="@array/dub_duck_values"
-            app:icon="@drawable/ic_audiotrack"
-            app:key="dub_duck"
-            app:title="Original sound while the dub speaks"
-            app:useSimpleSummaryProvider="true" />
-    </PreferenceCategory>
-
     <PreferenceCategory app:title="Network">
         <SwitchPreferenceCompat
             app:defaultValue="false"

@@ -1,9 +1,18 @@
 package com.pj.browser
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.BatteryManager
+import android.os.Process
+import android.net.TrafficStats
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -12,7 +21,9 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -32,16 +43,21 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 
 /**
- * PJ Player drawn right on top of the website's own video, in the same page: the page's player is paused and hidden
- * (by the page script) and this player takes its place and follows it while the page scrolls.
+ * PJ Player drawn right on top of the website's own video (the page's player is paused and hidden by the page script).
  *
- * It has the same controls as the full-screen player (PlayerActivity): quality, speed, subtitles / audio tracks,
- * double-tap +/-10 s, hold for fast speed, download, full screen - and a floating mini window (play / pause, back to the
- * page, close) that appears when the page is scrolled away from the video.
+ * Three looks, one player:
+ *  - in the page (small): play in the middle, ... menu, seek bar, floating window / download / full screen buttons
+ *  - full screen, landscape: back + title + clock, lock, rocket with live network speed, 1.0X / floating window / download / rotate
+ *  - full screen, portrait (vertical videos): same, with floating window + download stacked at the right
+ * plus the floating mini window (play / pause, back to the page, close) that appears when the page is scrolled away.
  */
 @OptIn(UnstableApi::class)
 class InPagePlayer(
@@ -52,34 +68,94 @@ class InPagePlayer(
     startMs: Long,
     private val referer: String?,
     private val onClosed: (restoreWeb: Boolean) -> Unit,
-    private val onFullscreen: (positionMs: Long) -> Unit
+    /** "Open in full player" (the separate PlayerActivity with every extra) */
+    private val onFullscreen: (positionMs: Long) -> Unit,
+    /** true = this player went full screen (system bars should hide), false = it came back into the page */
+    private val onFullChanged: (Boolean) -> Unit
 ) {
     private val dp = act.resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).toInt()
+    private val accent = 0xFFFFA03A.toInt()
 
     private val frame = FrameLayout(act).apply { setBackgroundColor(Color.BLACK) }
     private val view = PlayerView(act)
     private var player: ExoPlayer? = null
     private var released = false
 
-    // top bar (like the full-screen player) and the floating mini window
-    private lateinit var top: LinearLayout
-    private lateinit var qualityChip: TextView
-    private lateinit var speedChip: TextView
+    // controls
+    private val controls = FrameLayout(act)
+    private lateinit var topBar: LinearLayout
+    private lateinit var btnBack: ImageButton
+    private lateinit var titleView: TextView
+    private lateinit var clockView: TextView
+    private lateinit var btnMore: ImageButton
+    private lateinit var btnLock: ImageButton
+    private lateinit var boostBox: LinearLayout
+    private lateinit var netText: TextView
+    private lateinit var btnPlay: ImageButton
+    private lateinit var seek: SeekBar
+    private lateinit var tCur: TextView
+    private lateinit var tDur: TextView
+    private lateinit var sideCol: LinearLayout
+    private lateinit var bottomRow: LinearLayout
+    private lateinit var btnSpeed: TextView
+    private lateinit var btnMini: ImageButton
+    private lateinit var btnDl: ImageButton
+    private lateinit var btnFs: ImageButton
+    private lateinit var bottomBox: LinearLayout
+    private lateinit var fx: TextView
+
+    // floating mini window
     private lateinit var miniBar: LinearLayout
     private lateinit var miniPlay: ImageButton
     private lateinit var miniDrag: View
-    private lateinit var fx: TextView
 
     private var speed = Prefs.defaultSpeed
     private var held = false
     private var manualQuality = false
     private var selectedH = 0
+    private var dragging = false
+    private var locked = false
+    private var lastRx = -1L
 
     /** true while the player floats as a small window; [userMini] = the user asked for it (stays until "back to the page"). */
     private var mini = false
     private var userMini = false
     private var autoMiniAllowed = true
+
+    /** true while the player covers the whole screen */
+    var isFull = false
+        private set
+    private var fullLandscape = true
+    private var lastRect: FloatArray? = null
+    private var savedLp: FrameLayout.LayoutParams? = null
+
+    private val hideControls = Runnable { hideNow() }
+
+    private val hideFx = Runnable { fx.visibility = View.GONE }
+    private val clockFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (released) return
+            val p = player
+            if (p != null) {
+                val dur = durationMs()
+                if (!dragging && controls.visibility == View.VISIBLE) {
+                    tCur.text = fmtTime(p.currentPosition)
+                    tDur.text = fmtTime(dur)
+                    seek.progress = if (dur > 0) (p.currentPosition * 1000 / dur).toInt() else 0
+                    seek.secondaryProgress = if (dur > 0) (p.bufferedPosition * 1000 / dur).toInt() else 0
+                    if (isFull) {
+                        val bat = try { (act.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) } catch (_: Exception) { -1 }
+                        clockView.text = (if (bat in 0..100) "$bat%   " else "") + clockFmt.format(Date())
+                        netText.text = netSpeed()
+                    }
+                }
+            }
+            frame.postDelayed(this, 500)
+        }
+    }
 
     init {
         val headers = HashMap<String, String>()
@@ -107,111 +183,213 @@ class InPagePlayer(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (::miniPlay.isInitialized) miniPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+                refreshPlayIcons()
+                if (isPlaying) scheduleHide() else { frame.removeCallbacks(hideControls); if (!locked && !mini) showControls(false) }
             }
 
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) { showControls(false); refreshPlayIcons() }
+            }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateQualityChip() }
             override fun onTracksChanged(tracks: Tracks) = updateQualityChip()
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = updateQualityChip()
         })
         p.prepare()
         p.playWhenReady = true
         p.playbackParameters = PlaybackParameters(speed)
         player = p
+
         view.player = p
-        view.useController = true
-        view.controllerShowTimeoutMs = 2500
+        view.useController = false
+        view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-        view.setShowSubtitleButton(true)
-        view.setFullscreenButtonClickListener { onFullscreen(player?.currentPosition ?: 0L) }
         frame.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        buildTopBar()
+        // touch layer (under the controls): tap, double tap, hold
+        val touch = View(act)
+        frame.addView(touch, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        buildGestures(touch)
+        frame.addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        buildControls()
         buildMiniLayer()
-        buildGestures()
 
-        // the top bar shows and hides together with the player's own controls
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
-            if (!mini && ::top.isInitialized) top.visibility = if (vis == View.VISIBLE) View.VISIBLE else View.GONE
-        })
+        // follow rotation while full screen (portrait <-> landscape arrangement of the buttons)
+        frame.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+            if (isFull && (r - l != or2 - ol || b - t != ob - ot)) applyLayout()
+        }
+        applyLayout()
+        refreshPlayIcons()
 
         frame.visibility = View.INVISIBLE
         root.addView(frame, 1, FrameLayout.LayoutParams(10, 10, Gravity.TOP or Gravity.START))
+        frame.post(tick)
+        scheduleHide()
     }
 
-    // ------------------------------------------------------------------ views
+    // ------------------------------------------------------------------ building the controls
 
-    private fun roundBtn(icon: Int, desc: String, size: Int = 36, onClick: () -> Unit) = ImageButton(act).apply {
-        setImageResource(icon)
-        imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
-        scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-        setPadding(px(size / 4 + 1), px(size / 4 + 1), px(size / 4 + 1), px(size / 4 + 1))
+    private fun icon(res: Int, desc: String, size: Int = 44, pad: Int = 10, onClick: (View) -> Unit): ImageButton = ImageButton(act).apply {
+        setImageResource(res)
+        imageTintList = ColorStateList.valueOf(Color.WHITE)
+        background = null
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(px(pad), px(pad), px(pad), px(pad))
         contentDescription = desc
-        layoutParams = LinearLayout.LayoutParams(px(size), px(size)).apply { marginStart = px(5) }
-        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(px(size), px(size))
+        setOnClickListener { onClick(it); scheduleHide() }
     }
 
-    private fun chip(text: String, onClick: (View) -> Unit) = TextView(act).apply {
-        this.text = text
-        setTextColor(Color.WHITE)
-        textSize = 12f
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        gravity = Gravity.CENTER
-        background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(0x99000000.toInt()) }
-        setPadding(px(10), 0, px(10), 0)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(30)).apply { marginStart = px(5) }
-        setOnClickListener { onClick(it) }
-    }
+    private fun gradient(top: Boolean) = GradientDrawable(
+        if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
+        intArrayOf(0xB3000000.toInt(), 0x00000000)
+    )
 
-    private fun buildTopBar() {
-        top = LinearLayout(act).apply {
+    private fun buildControls() {
+        // ---- top: [back] title ... clock [...]
+        topBar = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
-            setPadding(px(4), px(6), px(6), px(4))
-            visibility = View.GONE
+            gravity = Gravity.CENTER_VERTICAL
+            background = gradient(true)
+            setPadding(px(6), px(6), px(6), px(14))
         }
-        qualityChip = chip("Auto") { showQualityMenu(it) }
-        speedChip = chip(Prefs.fmt(speed) + "x") { v ->
-            val rates = floatArrayOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
-            val pm = PopupMenu(act, v)
-            rates.forEachIndexed { i, r -> pm.menu.add(0, i, i, "${Prefs.fmt(r)}x") }
-            pm.setOnMenuItemClickListener { setSpeed(rates[it.itemId]); toast("Speed ${Prefs.fmt(rates[it.itemId])}x"); true }
-            pm.show()
+        btnBack = icon(R.drawable.ic_arrow_back, "Back", 44, 11) { exitFull() }
+        titleView = TextView(act).apply {
+            text = tab.title
+            setTextColor(Color.WHITE); textSize = 17f; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(px(6), 0, px(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        top.addView(qualityChip)
-        top.addView(speedChip)
-        top.addView(roundBtn(R.drawable.ic_audiotrack, "Audio track") {}.also { b -> b.setOnClickListener { showAudioMenu(b) } })
-        top.addView(roundBtn(R.drawable.ic_download, "Download") { download() })
-        top.addView(roundBtn(R.drawable.ic_pip, "Floating mini window") { userMini = true; setMini(true) })
-        top.addView(roundBtn(R.drawable.ic_close, "Back to the page's player") { close(true) })
-        frame.addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        clockView = TextView(act).apply { setTextColor(Color.WHITE); textSize = 14f; setPadding(px(6), 0, px(6), 0) }
+        btnMore = icon(R.drawable.ic_more_vert, "More", 44, 10) { showMoreMenu(it) }
+        val spacer = View(act).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
+        topBar.addView(btnBack); topBar.addView(titleView); topBar.addView(spacer); topBar.addView(clockView); topBar.addView(btnMore)
+        controls.addView(topBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+
+        // ---- left: lock
+        btnLock = icon(R.drawable.ic_lock_open, "Lock controls", 48, 11) { toggleLock() }
+        controls.addView(btnLock, FrameLayout.LayoutParams(px(48), px(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = px(14) })
+
+        // ---- right: rocket + network speed
+        boostBox = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        boostBox.addView(icon(R.drawable.ic_rocket, "Network speed", 48, 10) { showNetInfo() })
+        netText = TextView(act).apply { setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; text = "0 Kb/s" }
+        boostBox.addView(netText)
+        controls.addView(boostBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = px(12) })
+
+        // ---- centre: big play / pause triangle
+        btnPlay = icon(R.drawable.ic_play, "Play or pause", 72, 14) { togglePlay() }
+        controls.addView(btnPlay, FrameLayout.LayoutParams(px(72), px(72), Gravity.CENTER))
+
+        // ---- bottom: seek row + action row (and in portrait full screen a column above the seek bar)
+        bottomBox = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradient(false)
+            setPadding(px(14), px(26), px(14), px(8))
+        }
+        sideCol = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+        bottomBox.addView(sideCol, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val seekRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        tCur = TextView(act).apply { setTextColor(Color.WHITE); textSize = 14f; text = "0:00" }
+        tDur = TextView(act).apply { setTextColor(Color.WHITE); textSize = 14f; text = "0:00" }
+        seek = SeekBar(act).apply {
+            max = 1000
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(accent)
+            progressBackgroundTintList = ColorStateList.valueOf(0x66FFFFFF)
+            secondaryProgressTintList = ColorStateList.valueOf(0x99FFFFFF.toInt())
+            setPadding(px(14), 0, px(14), 0)
+            layoutParams = LinearLayout.LayoutParams(0, px(34), 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                    if (fromUser) tCur.text = fmtTime(durationMs() * p / 1000L)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) { dragging = true; frame.removeCallbacks(hideControls) }
+                override fun onStopTrackingTouch(s: SeekBar) {
+                    dragging = false
+                    player?.seekTo(durationMs() * s.progress / 1000L)
+                    scheduleHide()
+                }
+            })
+        }
+        seekRow.addView(tCur); seekRow.addView(seek); seekRow.addView(tDur)
+        bottomBox.addView(seekRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        bottomRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        bottomBox.addView(bottomRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        btnSpeed = TextView(act).apply {
+            text = Prefs.fmt(speed) + "X"
+            setTextColor(Color.WHITE); textSize = 17f; setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(px(12), 0, px(12), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(46))
+            setOnClickListener { showSpeedMenu(it); scheduleHide() }
+        }
+        btnMini = icon(R.drawable.ic_pip, "Floating mini window", 46, 10) { userMini = true; if (isFull) exitFull(); setMini(true) }
+        btnDl = icon(R.drawable.ic_download, "Download", 46, 10) { download() }
+        btnFs = icon(R.drawable.ic_fullscreen, "Full screen", 46, 10) { if (isFull) rotateFull() else enterFull() }
+        controls.addView(bottomBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+
         // small text bubble for "+10 s", speed, ...
         fx = TextView(act).apply {
-            setTextColor(Color.WHITE); textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE); textSize = 15f; setTypeface(typeface, Typeface.BOLD)
             background = GradientDrawable().apply { cornerRadius = px(18).toFloat(); setColor(0xB3000000.toInt()) }
             setPadding(px(14), px(7), px(14), px(7)); visibility = View.GONE
         }
-        frame.addView(fx, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        frame.addView(fx, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = px(70) })
+    }
+
+    /** Arranges the buttons for the current look (in the page / full landscape / full portrait). */
+    private fun applyLayout() {
+        val portraitFull = isFull && frame.height > frame.width
+        val small = !isFull
+        btnBack.visibility = if (isFull) View.VISIBLE else View.GONE
+        titleView.visibility = if (isFull) View.VISIBLE else View.INVISIBLE
+        clockView.visibility = if (isFull) View.VISIBLE else View.GONE
+        btnLock.visibility = if (isFull) View.VISIBLE else View.GONE
+        netText.visibility = if (isFull) View.VISIBLE else View.GONE
+        boostBox.visibility = if (mini) View.GONE else View.VISIBLE
+        val bp = if (small) 56 else 72
+        btnPlay.layoutParams = (btnPlay.layoutParams as FrameLayout.LayoutParams).apply { width = px(bp); height = px(bp) }
+        topBar.setPadding(px(if (isFull && !portraitFull) 24 else 6), px(if (portraitFull) 34 else 6), px(if (isFull && !portraitFull) 24 else 6), px(14))
+        bottomBox.setPadding(px(if (isFull && !portraitFull) 28 else 14), px(26), px(if (isFull && !portraitFull) 28 else 14), px(if (isFull) 14 else 8))
+        // the buttons
+        for (v in listOf<View>(btnSpeed, btnMini, btnDl, btnFs)) (v.parent as? ViewGroup)?.removeView(v)
+        btnFs.setImageResource(if (isFull) R.drawable.ic_screen_rotation else R.drawable.ic_fullscreen)
+        btnFs.contentDescription = if (isFull) "Rotate" else "Full screen"
+        if (portraitFull) {
+            sideCol.addView(btnMini); sideCol.addView(btnDl)
+            bottomRow.addView(btnSpeed); bottomRow.addView(btnFs)
+        } else {
+            if (isFull) bottomRow.addView(btnSpeed)
+            bottomRow.addView(btnMini); bottomRow.addView(btnDl); bottomRow.addView(btnFs)
+        }
+        sideCol.visibility = if (portraitFull) View.VISIBLE else View.GONE
+        updateQualityChip()
     }
 
     /** Floating mini window: a drag surface and three buttons (play / pause, back to the page, close). */
     private fun buildMiniLayer() {
         miniDrag = View(act).apply { visibility = View.GONE }
         frame.addView(miniDrag, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        miniBar = LinearLayout(act).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
+        miniBar = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; visibility = View.GONE }
+        fun round(res: Int, desc: String, size: Int, onClick: () -> Unit) = ImageButton(act).apply {
+            setImageResource(res); imageTintList = ColorStateList.valueOf(Color.WHITE)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(px(size / 4 + 1), px(size / 4 + 1), px(size / 4 + 1), px(size / 4 + 1))
+            contentDescription = desc
+            layoutParams = LinearLayout.LayoutParams(px(size), px(size)).apply { marginStart = px(5) }
+            setOnClickListener { onClick() }
         }
-        miniPlay = roundBtn(R.drawable.ic_pause, "Play or pause", 40) {
-            player?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); it.play() } }
-        }
-        miniBar.addView(roundBtn(R.drawable.ic_fullscreen, "Back to the page", 34) { userMini = false; autoMiniAllowed = false; setMini(false) })
+        miniPlay = round(R.drawable.ic_pause, "Play or pause", 40) { togglePlay() }
+        miniBar.addView(round(R.drawable.ic_fullscreen, "Back to the page", 34) { userMini = false; autoMiniAllowed = false; setMini(false) })
         miniBar.addView(miniPlay)
-        miniBar.addView(roundBtn(R.drawable.ic_close, "Close", 34) { close(true) })
+        miniBar.addView(round(R.drawable.ic_close, "Close", 34) { close(true) })
         frame.addView(miniBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(6) })
 
-        // drag the mini window anywhere
         var dx = 0f; var dy = 0f; var sx = 0f; var sy = 0f; var moved = false
         miniDrag.setOnTouchListener { _, e ->
             val lp = frame.layoutParams as FrameLayout.LayoutParams
@@ -223,47 +401,49 @@ class InPagePlayer(
                     lp.topMargin = (sy + e.rawY - dy).toInt().coerceIn(0, maxOf(0, root.height - lp.height))
                     frame.layoutParams = lp
                 }
-                MotionEvent.ACTION_UP -> if (!moved) { player?.let { if (it.isPlaying) it.pause() else it.play() } }
+                MotionEvent.ACTION_UP -> if (!moved) togglePlay()
             }
             true
         }
     }
 
-    /** Double tap = +/-10 s (middle = play / pause), touch and hold = fast speed, single tap = controls. */
+    // ------------------------------------------------------------------ gestures + auto-hide
+
+    /** Double tap = +/-10 s (middle = play / pause), touch and hold = fast speed, single tap = show / hide the controls. */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun buildGestures() {
+    private fun buildGestures(touch: View) {
         val gd = GestureDetector(act, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (view.isControllerFullyVisible) view.hideController() else view.showController()
+                if (controls.visibility == View.VISIBLE) hideNow() else showControls(true)
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (locked) return true
                 val p = player ?: return true
-                val w = view.width.coerceAtLeast(1)
+                val w = touch.width.coerceAtLeast(1)
                 when {
-                    e.x < w * 0.35f -> { p.seekTo((p.currentPosition - 10_000).coerceAtLeast(0)); toast("\u25C0\u25C0  10 s") }
+                    e.x < w * 0.35f -> { p.seekTo((p.currentPosition - 10_000).coerceAtLeast(0)); bubble("\u25C0\u25C0  10 s") }
                     e.x > w * 0.65f -> {
                         val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-                        p.seekTo((p.currentPosition + 10_000).coerceAtMost(dur)); toast("10 s  \u25B6\u25B6")
+                        p.seekTo((p.currentPosition + 10_000).coerceAtMost(dur)); bubble("10 s  \u25B6\u25B6")
                     }
-                    else -> if (p.isPlaying) p.pause() else p.play()
+                    else -> togglePlay()
                 }
                 return true
             }
 
             override fun onLongPress(e: MotionEvent) {
                 val p = player ?: return
-                if (Prefs.holdEnabled && p.isPlaying) {
+                if (!locked && Prefs.holdEnabled && p.isPlaying) {
                     held = true
                     p.playbackParameters = PlaybackParameters(Prefs.holdSpeed)
-                    toast("${Prefs.fmt(Prefs.holdSpeed)}x \u25B6\u25B6", 0)
+                    bubble("${Prefs.fmt(Prefs.holdSpeed)}x \u25B6\u25B6", 0)
                 }
             }
         })
-        view.setOnTouchListener { _, e ->
-            if (mini) return@setOnTouchListener false
+        touch.setOnTouchListener { _, e ->
             gd.onTouchEvent(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (held) { held = false; player?.playbackParameters = PlaybackParameters(speed); fx.visibility = View.GONE }
@@ -272,20 +452,122 @@ class InPagePlayer(
         }
     }
 
-    private val hideFx = Runnable { fx.visibility = View.GONE }
-    private fun toast(t: String, hideAfterMs: Long = 800) {
+    private fun scheduleHide() {
+        frame.removeCallbacks(hideControls)
+        if (player?.isPlaying == true && !dragging) frame.postDelayed(hideControls, 3200)
+    }
+
+    private fun hideNow() {
+        if (dragging) return
+        controls.visibility = View.GONE
+    }
+
+    private fun showControls(autoHide: Boolean) {
+        if (mini) return
+        controls.visibility = View.VISIBLE
+        applyLockState()
+        if (autoHide) scheduleHide()
+    }
+
+    private fun toggleLock() {
+        locked = !locked
+        btnLock.setImageResource(if (locked) R.drawable.ic_lock else R.drawable.ic_lock_open)
+        applyLockState()
+        bubble(if (locked) "Controls locked" else "Controls unlocked")
+    }
+
+    /** While locked only the lock button stays (so nothing can be touched by accident). */
+    private fun applyLockState() {
+        val v = if (locked) View.GONE else View.VISIBLE
+        topBar.visibility = v; boostBox.visibility = if (mini) View.GONE else v
+        btnPlay.visibility = v; bottomBox.visibility = v
+        btnLock.visibility = if (isFull) View.VISIBLE else View.GONE
+    }
+
+    private fun bubble(t: String, hideAfterMs: Long = 800) {
         fx.text = t
         fx.visibility = View.VISIBLE
         fx.removeCallbacks(hideFx)
         if (hideAfterMs > 0) fx.postDelayed(hideFx, hideAfterMs)
     }
 
-    // ------------------------------------------------------------------ speed / quality / audio / download
+    // ------------------------------------------------------------------ progress, clock, network speed
+
+    private fun durationMs(): Long = player?.duration?.takeIf { it > 0 } ?: 0L
+
+    private fun fmtTime(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec) else String.format(Locale.US, "%d:%02d", m, sec)
+    }
+
+    /** Download speed of this app in the last half second, as "Kb/s" or "Mb/s". */
+    private fun netSpeed(): String {
+        val rx = TrafficStats.getUidRxBytes(Process.myUid())
+        if (rx == TrafficStats.UNSUPPORTED.toLong() || rx < 0) return "- Kb/s"
+        val prev = lastRx
+        lastRx = rx
+        if (prev < 0) return "0 Kb/s"
+        val kbps = (rx - prev) * 8L * 2L / 1000L // bits per second / 1000
+        return if (kbps >= 1000) String.format(Locale.US, "%.1f Mb/s", kbps / 1000f) else "$kbps Kb/s"
+    }
+
+    private fun showNetInfo() {
+        val p = player ?: return
+        val buf = ((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)
+        bubble("${netSpeed()}  -  ${buf}s buffered", 1800)
+    }
+
+    private fun refreshPlayIcons() {
+        val playing = player?.isPlaying == true
+        if (::btnPlay.isInitialized) btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        if (::miniPlay.isInitialized) miniPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    private fun togglePlay() {
+        val p = player ?: return
+        if (p.isPlaying) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play() }
+    }
+
+    // ------------------------------------------------------------------ menus: speed / quality / audio / subtitles / download
 
     private fun setSpeed(s: Float) {
         speed = s
         player?.playbackParameters = PlaybackParameters(s)
-        speedChip.text = Prefs.fmt(s) + "x"
+        btnSpeed.text = Prefs.fmt(s) + "X"
+    }
+
+    private fun showSpeedMenu(v: View) {
+        val rates = floatArrayOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
+        val pm = PopupMenu(act, v)
+        rates.forEachIndexed { i, r -> pm.menu.add(0, i, i, (if (r == speed) "\u2713 " else "") + "${Prefs.fmt(r)}x") }
+        pm.setOnMenuItemClickListener { setSpeed(rates[it.itemId]); bubble("Speed ${Prefs.fmt(rates[it.itemId])}x"); true }
+        pm.show()
+    }
+
+    private fun showMoreMenu(v: View) {
+        val pm = PopupMenu(act, v)
+        pm.menu.add(0, 1, 1, "Quality")
+        pm.menu.add(0, 2, 2, "Audio track")
+        pm.menu.add(0, 3, 3, "Subtitles")
+        pm.menu.add(0, 4, 4, "Playback speed")
+        pm.menu.add(0, 5, 5, "Copy video link")
+        pm.menu.add(0, 6, 6, "Open in full player")
+        pm.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> showQualityMenu(v)
+                2 -> showTrackMenu(v, C.TRACK_TYPE_AUDIO, "No other audio track")
+                3 -> showTrackMenu(v, C.TRACK_TYPE_TEXT, "This video has no subtitles")
+                4 -> showSpeedMenu(v)
+                5 -> {
+                    (act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("video", url))
+                    bubble("Link copied")
+                }
+                6 -> { val pos = player?.currentPosition ?: 0L; exitFullQuiet(); onFullscreen(pos) }
+            }
+            true
+        }
+        pm.show()
     }
 
     private class QOpt(val height: Int, val group: Tracks.Group, val idx: Int, val bitrate: Int)
@@ -312,14 +594,13 @@ class InPagePlayer(
     }
 
     private fun showQualityMenu(v: View) {
-        val p = player ?: return
         val byHeight = videoOptions().groupBy { it.height }.toSortedMap(compareByDescending { it })
-        if (byHeight.size <= 1) { toast("This video has only one quality"); return }
+        if (byHeight.size <= 1) { bubble("This video has only one quality"); return }
         val pm = PopupMenu(act, v)
         val actions = HashMap<Int, () -> Unit>()
         var id = 0
         fun add(title: String, a: () -> Unit) { id++; pm.menu.add(0, id, id, title); actions[id] = a }
-        add((if (!manualQuality) "\u2713 " else "") + "Auto (best for your connection)") { setQuality(null) }
+        add((if (!manualQuality) "\u2713 " else "") + "Auto" + (player?.videoFormat?.height?.takeIf { it > 0 && !manualQuality }?.let { " (${it}p)" } ?: "")) { setQuality(null) }
         for ((h, list) in byHeight) {
             val best = list.maxByOrNull { it.bitrate } ?: continue
             add((if (manualQuality && selectedH == h) "\u2713 " else "") + qLabel(h)) { setQuality(best) }
@@ -334,33 +615,33 @@ class InPagePlayer(
         if (o == null) { manualQuality = false; selectedH = 0; b.clearOverridesOfType(C.TRACK_TYPE_VIDEO) }
         else { manualQuality = true; selectedH = o.height; b.setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, listOf(o.idx))) }
         p.trackSelectionParameters = b.build()
-        updateQualityChip()
+        bubble(if (o == null) "Quality: Auto" else "Quality: ${qLabel(o.height)}")
     }
 
-    private fun updateQualityChip() {
-        if (!::qualityChip.isInitialized) return
-        val cur = player?.videoFormat?.height?.takeIf { it > 0 }
-        qualityChip.text = when {
-            manualQuality -> "${selectedH}p"
-            cur != null -> "Auto ${cur}p"
-            else -> "Auto"
-        }
-    }
+    private fun updateQualityChip() { /* the quality is shown in the ... menu */ }
 
-    private fun showAudioMenu(v: View) {
+    private fun showTrackMenu(v: View, type: Int, none: String) {
         val p = player ?: return
         val pm = PopupMenu(act, v)
         val acts = ArrayList<() -> Unit>()
-        p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }.forEach { g ->
+        if (type == C.TRACK_TYPE_TEXT) {
+            val off = p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+            pm.menu.add(0, acts.size, acts.size, (if (off) "\u2713 " else "") + "Off")
+            acts.add { p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+        }
+        p.currentTracks.groups.filter { it.type == type && it.isSupported }.forEach { g ->
             for (i in 0 until g.length) {
                 val f = g.getTrackFormat(i)
-                val lang = f.language?.takeIf { it != "und" }?.let { java.util.Locale(it).displayLanguage }
+                val lang = f.language?.takeIf { it != "und" }?.let { Locale(it).displayLanguage }
                 val label = (f.label ?: lang ?: "Track ${acts.size + 1}") + if (g.isTrackSelected(i)) "  \u2713" else ""
                 pm.menu.add(0, acts.size, acts.size, label)
-                acts.add { p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build() }
+                acts.add {
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(type, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                }
             }
         }
-        if (acts.size < 2) { toast("No other audio track"); return }
+        if (acts.size < (if (type == C.TRACK_TYPE_TEXT) 2 else 2)) { bubble(none); return }
         pm.setOnMenuItemClickListener { acts[it.itemId](); true }
         pm.show()
     }
@@ -383,11 +664,58 @@ class InPagePlayer(
         }
     }
 
+    // ------------------------------------------------------------------ full screen
+
+    fun enterFull() {
+        if (released || isFull) return
+        if (mini) setMini(false)
+        savedLp = FrameLayout.LayoutParams(frame.layoutParams as FrameLayout.LayoutParams)
+        isFull = true
+        val vs = player?.videoSize
+        fullLandscape = vs == null || vs.width == 0 || vs.width >= vs.height
+        act.requestedOrientation = if (fullLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        val lp = frame.layoutParams as FrameLayout.LayoutParams
+        lp.width = ViewGroup.LayoutParams.MATCH_PARENT; lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+        lp.leftMargin = 0; lp.topMargin = 0
+        frame.layoutParams = lp
+        frame.elevation = px(12).toFloat()
+        frame.visibility = View.VISIBLE
+        onFullChanged(true)
+        applyLayout()
+        showControls(true)
+    }
+
+    /** Portrait <-> landscape (the rotate button in full screen). */
+    private fun rotateFull() {
+        fullLandscape = !fullLandscape
+        act.requestedOrientation = if (fullLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    }
+
+    private fun exitFullQuiet() {
+        if (!isFull) return
+        isFull = false
+        locked = false
+        btnLock.setImageResource(R.drawable.ic_lock_open)
+        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        frame.elevation = 0f
+        onFullChanged(false)
+        applyLayout()
+        applyLockState()
+        // back to the video's place in the page; the page reports the exact spot again in a moment
+        val r = lastRect
+        if (r != null) place(r[0], r[1], r[2], r[3], r[4], r[5])
+        else savedLp?.let { frame.layoutParams = it }
+    }
+
+    fun exitFull() { exitFullQuiet() }
+
     // ------------------------------------------------------------------ position / mini window
 
     /** Puts the player exactly over the page's video (pixels, relative to the root layout). [clip] = the visible web area. */
     fun place(x: Float, y: Float, w: Float, h: Float, clipTop: Float, clipBottom: Float) {
         if (released || w < 40 || h < 40) return
+        lastRect = floatArrayOf(x, y, w, h, clipTop, clipBottom)
+        if (isFull) return
         val visible = (minOf(y + h, clipBottom) - maxOf(y, clipTop)) / h
         if (mini) {
             // the page scrolled back to the video: the mini window goes home on its own (unless the user asked for it)
@@ -416,26 +744,27 @@ class InPagePlayer(
             lp.leftMargin = (root.width - w - px(10)).coerceAtLeast(0)
             lp.topMargin = (root.height - h - px(120)).coerceAtLeast(0)
             frame.layoutParams = lp
-            view.useController = false
-            view.hideController()
-            top.visibility = View.GONE
+            controls.visibility = View.GONE
             fx.visibility = View.GONE
             miniDrag.visibility = View.VISIBLE
             miniBar.visibility = View.VISIBLE
-            miniPlay.setImageResource(if (player?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
+            refreshPlayIcons()
             frame.elevation = px(10).toFloat()
             frame.visibility = View.VISIBLE
         } else {
-            view.useController = true
             miniDrag.visibility = View.GONE
             miniBar.visibility = View.GONE
             frame.elevation = 0f
             frame.visibility = View.INVISIBLE // the next position report from the page puts it back over the video
+            controls.visibility = View.VISIBLE
+            applyLockState()
+            scheduleHide()
         }
+        applyLayout()
     }
 
     fun hideForMove() {
-        if (!released && !mini) frame.visibility = View.INVISIBLE
+        if (!released && !mini && !isFull) frame.visibility = View.INVISIBLE
     }
 
     fun position(): Long = player?.currentPosition ?: 0L
@@ -443,6 +772,7 @@ class InPagePlayer(
     /** [restoreWeb] = give the video back to the page (its player is shown again, paused). */
     fun close(restoreWeb: Boolean) {
         if (released) return
+        if (isFull) exitFullQuiet()
         released = true
         try {
             player?.let { p ->
@@ -450,7 +780,7 @@ class InPagePlayer(
                 if (Prefs.resume && dur > 60_000) ResumeStore.set(url, p.currentPosition, dur, tab.title)
             }
         } catch (_: Exception) {}
-        try { fx.removeCallbacks(hideFx); view.player = null; player?.release() } catch (_: Exception) {}
+        try { frame.removeCallbacks(tick); frame.removeCallbacks(hideControls); fx.removeCallbacks(hideFx); view.player = null; player?.release() } catch (_: Exception) {}
         player = null
         root.removeView(frame)
         onClosed(restoreWeb)

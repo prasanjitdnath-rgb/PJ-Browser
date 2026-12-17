@@ -68,9 +68,6 @@ class SettingsActivity : AppCompatActivity() {
             findPreference<Preference>("open_passwords")?.setOnPreferenceClickListener {
                 startActivity(android.content.Intent(requireContext(), PasswordsActivity::class.java)); true
             }
-            findPreference<Preference>("dub_providers")?.setOnPreferenceClickListener {
-                startActivity(android.content.Intent(requireContext(), DubProvidersActivity::class.java)); true
-            }
 
             findPreference<Preference>("vpn_settings")?.setOnPreferenceClickListener {
                 try {
