@@ -22,6 +22,21 @@
   .grid .ltr{font-style:normal;font-weight:700;font-size:22px}
   .grid a{min-width:0;text-align:center;word-break:break-word}
   footer{margin:auto 0 18px;padding-top:30px;font-size:12px;opacity:.6}
+  /* ---- news */
+  #news{width:92%;max-width:560px;margin-top:30px}
+  #news h2{font-size:17px;margin:0 0 6px 2px;font-weight:700;letter-spacing:.2px}
+  .nrow{display:flex;gap:14px;padding:14px 0;border-top:1px solid rgba(255,255,255,.22);color:#fff;text-decoration:none}
+  .nrow:first-of-type{border-top:0}
+  .nimg{flex:0 0 118px;height:82px;border-radius:8px;background:rgba(255,255,255,.14) center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-size:26px;opacity:.9}
+  .ntxt{flex:1;min-width:0}
+  .ntit{font-size:16px;line-height:1.28;font-weight:500;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+  .nmeta{font-size:12px;opacity:.7;margin-top:6px}
+  .nad{padding:10px 0;border-top:1px solid rgba(255,255,255,.22);text-align:center;overflow:hidden}
+  .nad:before{content:"Ad";display:block;font-size:10px;opacity:.6;text-align:left;margin-bottom:4px}
+  .nsk{height:82px;margin:14px 0;border-radius:8px;background:linear-gradient(110deg,rgba(255,255,255,.08) 30%,rgba(255,255,255,.2) 50%,rgba(255,255,255,.08) 70%);background-size:300% 100%;animation:sk 1.4s linear infinite}
+  @keyframes sk{from{background-position:100% 0}to{background-position:0 0}}
+  #nmsg{text-align:center;opacity:.75;font-size:13px;padding:14px 0}
+  #nmsg a{color:#9ad1ff}
 
   /* motion */
   body{background-size:200% 200%;animation:bgshift 18s ease-in-out infinite alternate}
@@ -65,6 +80,49 @@
     <a href="https://www.bing.com"><span>🔎</span>Bing</a>
 <!--/TILES-->
   </div>
-  <footer>Tap the ⬇ button in the top bar to download video, audio &amp; images &bull; Long-press a shortcut to edit or delete</footer>
+  <!--NEWS-->
+  <section id="news">
+    <h2>__NEWS_TITLE__</h2>
+    <div id="nlist"><div class="nsk"></div><div class="nsk"></div><div class="nsk"></div></div>
+    <div id="nmsg"></div>
+    <div id="nend" style="height:2px"></div>
+  </section>
+  <script>
+  (function(){
+    var AD=__NEWS_AD__, offset=0, busy=false, done=false, count=0, first=true;
+    var list=document.getElementById('nlist'), msg=document.getElementById('nmsg');
+    function esc(t){var d=document.createElement('div');d.textContent=t;return d.innerHTML;}
+    function more(){
+      if(busy||done) return; busy=true;
+      msg.textContent=first?'':'Loading more...';
+      location.href='pj://news?offset='+offset+'&t='+Date.now();
+    }
+    window.__pjNews=function(d){
+      busy=false;
+      if(first){ list.innerHTML=''; first=false; }
+      msg.textContent='';
+      if(d.error&&d.offset===0){ msg.innerHTML='News could not be loaded. <a href="#" onclick="location.reload();return false">Try again</a>'; done=true; return; }
+      d.items.forEach(function(n){
+        var a=document.createElement('a'); a.className='nrow'; a.href=n.u;
+        a.innerHTML='<div class="nimg"'+(n.i?' style="background-image:url('+n.i.replace(/[\'"()]/g,'')+')"':'')+'>'+(n.i?'':'\uD83D\uDCF0')+'</div>'
+          +'<div class="ntxt"><div class="ntit">'+esc(n.t)+'</div><div class="nmeta">'+esc(n.s)+(n.s&&n.a?' \u2022 ':'')+esc(n.a)+'</div></div>';
+        list.appendChild(a); count++;
+        if(AD&&count%10===0){
+          var ad=document.createElement('div'); ad.className='nad';
+          try{ ad.appendChild(document.createRange().createContextualFragment(AD)); }catch(e){ ad.innerHTML=AD; }
+          list.appendChild(ad);
+        }
+      });
+      offset=d.offset+d.items.length; done=d.done||d.items.length===0;
+      if(done&&count>0) msg.textContent='You are up to date';
+    };
+    try{
+      new IntersectionObserver(function(es){ if(es[0].isIntersecting) more(); },{rootMargin:'600px'}).observe(document.getElementById('nend'));
+    }catch(e){ window.addEventListener('scroll',function(){ if(innerHeight+scrollY>document.body.scrollHeight-800) more(); }); }
+    more();
+  })();
+  </script>
+  <!--/NEWS-->
+  <div style="height:26px"></div>
 </body>
 </html>

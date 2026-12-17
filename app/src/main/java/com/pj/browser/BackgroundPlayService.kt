@@ -104,7 +104,7 @@ class BackgroundPlayService : Service() {
         super.onCreate()
         nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Background play", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Background play", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         }
         startedAt = System.currentTimeMillis()
         logoBmp = try { assets.open("logo.png").use { BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }

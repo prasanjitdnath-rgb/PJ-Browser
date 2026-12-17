@@ -69,11 +69,14 @@ class InPagePlayer(
     private val url: String,
     startMs: Long,
     private val referer: String?,
-    private val onClosed: (restoreWeb: Boolean) -> Unit,
+    /** restoreWeb = show the site's own player again; byUser = the user closed it (do not put it back automatically) */
+    private val onClosed: (restoreWeb: Boolean, byUser: Boolean) -> Unit,
     /** "Open in full player" (the separate PlayerActivity with every extra) */
     private val onFullscreen: (positionMs: Long) -> Unit,
     /** true = this player went full screen (system bars should hide), false = it came back into the page */
     private val onFullChanged: (Boolean) -> Unit,
+    /** asks the page where its video is now (reveal = scroll the page so that the video is on screen) */
+    private val onNeedRect: (reveal: Boolean) -> Unit,
     /** false = the website's video was paused when PJ Player took over (it waits for a tap on play) */
     private val autoPlay: Boolean = true
 ) {
@@ -133,6 +136,7 @@ class InPagePlayer(
         private set
     private var fullLandscape = true
     private var lastRect: FloatArray? = null
+    private var savedRect: FloatArray? = null
     private var savedLp: FrameLayout.LayoutParams? = null
 
     // swipe gestures: 1 = brightness (left half), 2 = volume (right half), 3 = seek (sideways)
@@ -174,6 +178,69 @@ class InPagePlayer(
         }
     }
 
+    private val rootLayout = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+        if (r - l != or2 - ol || b - t != ob - ot) clampMini()
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            Toast.makeText(act, "Couldn't play it here - using the page's own player", Toast.LENGTH_SHORT).show()
+            close(true)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            refreshPlayIcons()
+            if (isPlaying) scheduleHide() else { frame.removeCallbacks(hideControls); if (!locked && !mini) showControls(false) }
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_ENDED) { showControls(false); refreshPlayIcons() }
+        }
+
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateQualityChip() }
+        override fun onTracksChanged(tracks: Tracks) = updateQualityChip()
+    }
+
+    private lateinit var sourceFactory: DefaultMediaSourceFactory
+    private lateinit var mediaItem: MediaItem
+
+    /** Rocket = Boost: the player reads far ahead (up to 5 minutes) so a weak or bursty connection does not stall the video. */
+    private var boost = false
+
+    private fun buildPlayer(boostOn: Boolean): ExoPlayer {
+        val lc = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(if (boostOn) 50_000 else 15_000, if (boostOn) 300_000 else 45_000, if (boostOn) 2_500 else 1_500, if (boostOn) 5_000 else 3_500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .apply { if (boostOn) setTargetBufferBytes(256 * 1024 * 1024) }
+            .build()
+        return ExoPlayer.Builder(act)
+            .setMediaSourceFactory(sourceFactory)
+            .setLoadControl(lc)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build().also { it.addListener(playerListener) }
+    }
+
+    private fun toggleBoost() {
+        val old = player ?: return
+        boost = !boost
+        val pos = old.currentPosition
+        val play = old.playWhenReady
+        val params = old.trackSelectionParameters
+        old.removeListener(playerListener)
+        val np = buildPlayer(boost)
+        np.trackSelectionParameters = params
+        np.setMediaItem(mediaItem, pos)
+        np.prepare()
+        np.playWhenReady = play
+        np.playbackParameters = PlaybackParameters(speed)
+        player = np
+        view.player = np
+        old.release()
+        btnBoost.imageTintList = ColorStateList.valueOf(if (boost) accent else Color.WHITE)
+        bubble(if (boost) "Boost ON - buffering far ahead  (${netSpeed()})" else "Boost off", 1600)
+    }
+
     init {
         val headers = HashMap<String, String>()
         if (!referer.isNullOrEmpty() && referer.startsWith("http")) {
@@ -183,34 +250,12 @@ class InPagePlayer(
         try { CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it } } catch (_: Exception) {}
         val client = Http.base.newBuilder().dns(DnsManager.okDns).build()
         val ok = OkHttpDataSource.Factory(client).setDefaultRequestProperties(headers).setUserAgent(tab.webView.settings.userAgentString)
-        val p = ExoPlayer.Builder(act)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(act, ok)))
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 45_000, 1_500, 3_500).build())
-            .setAudioAttributes(AudioAttributes.DEFAULT, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-        val item = MediaItem.Builder().setUri(url).apply {
+        sourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(act, ok))
+        mediaItem = MediaItem.Builder().setUri(url).apply {
             if (url.substringBefore('?').lowercase().endsWith(".m3u8") || url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
-        if (startMs > 3000) p.setMediaItem(item, startMs) else p.setMediaItem(item)
-        p.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(act, "Couldn't play it here - using the page's own player", Toast.LENGTH_SHORT).show()
-                close(true)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                refreshPlayIcons()
-                if (isPlaying) scheduleHide() else { frame.removeCallbacks(hideControls); if (!locked && !mini) showControls(false) }
-            }
-
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) { showControls(false); refreshPlayIcons() }
-            }
-
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateQualityChip() }
-            override fun onTracksChanged(tracks: Tracks) = updateQualityChip()
-        })
+        val p = buildPlayer(false)
+        if (startMs > 3000) p.setMediaItem(mediaItem, startMs) else p.setMediaItem(mediaItem)
         p.prepare()
         p.playWhenReady = autoPlay
         p.playbackParameters = PlaybackParameters(speed)
@@ -234,6 +279,7 @@ class InPagePlayer(
         frame.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
             if (isFull && (r - l != or2 - ol || b - t != ob - ot)) applyLayout()
         }
+        root.addOnLayoutChangeListener(rootLayout)
         applyLayout()
         refreshPlayIcons()
 
@@ -289,7 +335,7 @@ class InPagePlayer(
 
         // ---- right: rocket + network speed
         boostBox = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        btnBoost = icon(R.drawable.ic_rocket, "Network speed", 48, 10) { showNetInfo() }
+        btnBoost = icon(R.drawable.ic_rocket, "Boost buffering", 48, 10) { toggleBoost() }
         boostBox.addView(btnBoost)
         netText = TextView(act).apply { setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; text = "0 Kb/s" }
         boostBox.addView(netText)
@@ -339,13 +385,13 @@ class InPagePlayer(
 
         btnSpeed = TextView(act).apply {
             text = Prefs.fmt(speed) + "X"
-            setTextColor(Color.WHITE); textSize = 17f; setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE); textSize = 16f; setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(px(12), 0, px(12), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(46))
+            setPadding(px(10), 0, px(10), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(40))
             setOnClickListener { showSpeedMenu(it); scheduleHide() }
         }
-        btnMini = icon(R.drawable.ic_pip, "Floating mini window", 46, 10) { userMini = true; if (isFull) exitFull(); setMini(true) }
+        btnMini = icon(R.drawable.ic_pip, "Floating mini window", 46, 10) { goMini() }
         btnDl = icon(R.drawable.ic_download, "Download", 46, 10) { download() }
         btnFs = icon(R.drawable.ic_fullscreen, "Full screen", 46, 10) { if (isFull) rotateFull() else enterFull() }
         controls.addView(bottomBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
@@ -370,21 +416,21 @@ class InPagePlayer(
         netText.visibility = if (isFull) View.VISIBLE else View.GONE
         boostBox.visibility = if (mini) View.GONE else View.VISIBLE
         // small icons while the video plays inside the page, normal size in full screen
-        val bp = if (small) 40 else 72
+        val bp = if (small) 46 else 64
         btnPlay.layoutParams = (btnPlay.layoutParams as FrameLayout.LayoutParams).apply { width = px(bp); height = px(bp) }
-        btnPlay.setPadding(px(if (small) 8 else 14), px(if (small) 8 else 14), px(if (small) 8 else 14), px(if (small) 8 else 14))
+        btnPlay.setPadding(px(if (small) 9 else 13), px(if (small) 9 else 13), px(if (small) 9 else 13), px(if (small) 9 else 13))
         fun resize(b: ImageButton, size: Int, pad: Int) {
             b.layoutParams = b.layoutParams.apply { width = px(size); height = px(size) }
             b.setPadding(px(pad), px(pad), px(pad), px(pad))
         }
-        val bs = if (small) 30 else 46
-        val bpad = if (small) 7 else 10
+        val bs = if (small) 36 else 40
+        val bpad = if (small) 8 else 9
         resize(btnMini, bs, bpad); resize(btnDl, bs, bpad); resize(btnFs, bs, bpad)
-        resize(btnMore, if (small) 30 else 44, if (small) 7 else 10)
-        resize(btnBoost, if (small) 30 else 48, if (small) 7 else 10)
-        tCur.textSize = if (small) 11f else 14f
-        tDur.textSize = if (small) 11f else 14f
-        seek.layoutParams = seek.layoutParams.apply { height = px(if (small) 22 else 34) }
+        resize(btnMore, if (small) 36 else 40, if (small) 8 else 9)
+        resize(btnBoost, if (small) 36 else 42, if (small) 8 else 9)
+        tCur.textSize = if (small) 12f else 13f
+        tDur.textSize = if (small) 12f else 13f
+        seek.layoutParams = seek.layoutParams.apply { height = px(if (small) 28 else 30) }
         seek.setPadding(px(if (small) 10 else 14), 0, px(if (small) 10 else 14), 0)
         topBar.setPadding(px(if (isFull && !portraitFull) 24 else 4), px(if (portraitFull) 34 else 4), px(if (isFull && !portraitFull) 24 else 4), px(if (small) 8 else 14))
         bottomBox.setPadding(px(if (isFull && !portraitFull) 28 else if (small) 8 else 14), px(if (small) 16 else 26), px(if (isFull && !portraitFull) 28 else if (small) 8 else 14), px(if (isFull) 14 else 4))
@@ -418,7 +464,7 @@ class InPagePlayer(
             setOnClickListener { onClick() }
         }
         miniPlay = round(R.drawable.ic_pause, "Play or pause", 40) { togglePlay() }
-        miniBar.addView(round(R.drawable.ic_fullscreen, "Back to the page", 34) { userMini = false; autoMiniAllowed = false; setMini(false) })
+        miniBar.addView(round(R.drawable.ic_fullscreen, "Back to where it came from", 34) { expandMini() })
         miniBar.addView(miniPlay)
         miniBar.addView(round(R.drawable.ic_close, "Close", 34) { close(true) })
         frame.addView(miniBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(6) })
@@ -588,12 +634,6 @@ class InPagePlayer(
         return if (kbps >= 1000) String.format(Locale.US, "%.1f Mb/s", kbps / 1000f) else "$kbps Kb/s"
     }
 
-    private fun showNetInfo() {
-        val p = player ?: return
-        val buf = ((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)
-        bubble("${netSpeed()}  -  ${buf}s buffered", 1800)
-    }
-
     private fun refreshPlayIcons() {
         val playing = player?.isPlaying == true
         if (::btnPlay.isInitialized) btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
@@ -740,12 +780,61 @@ class InPagePlayer(
         }
     }
 
+    // ------------------------------------------------------------------ mini window <-> page / full screen
+
+    /** true when the mini window was opened from full screen (its expand button then goes back to full screen) */
+    private var miniFromFull = false
+    private var pendingMini = false
+    private var miniW = 0
+    private var miniH = 0
+
+    private fun goMini() {
+        userMini = true
+        if (isFull) {
+            // leave full screen first; the screen turns back (portrait / landscape) and only then the mini window is placed
+            miniFromFull = true
+            pendingMini = true
+            exitFullQuiet(requestRect = false)
+            frame.postDelayed({ pendingMini = false; if (!released) setMini(true) }, 450)
+        } else {
+            miniFromFull = false
+            setMini(true)
+        }
+    }
+
+    /** The mini window's expand button: back to full screen if it came from there, otherwise back into the page (scrolled to the video). */
+    private fun expandMini() {
+        userMini = false
+        autoMiniAllowed = false
+        val toFull = miniFromFull
+        miniFromFull = false
+        setMini(false)
+        if (toFull) frame.post { enterFull() } else {
+            onNeedRect(true)
+            // if the page cannot tell where its video is, use the last known spot
+            frame.postDelayed({
+                val r = lastRect
+                if (!released && !mini && !isFull && frame.visibility != View.VISIBLE && r != null) place(r[0], r[1], r[2], r[3], r[4], r[5])
+            }, 900)
+        }
+    }
+
+    private fun clampMini() {
+        if (!mini || released || isFull) return
+        val lp = frame.layoutParams as FrameLayout.LayoutParams
+        lp.width = miniW; lp.height = miniH
+        lp.leftMargin = lp.leftMargin.coerceIn(0, maxOf(0, root.width - miniW))
+        lp.topMargin = lp.topMargin.coerceIn(0, maxOf(0, root.height - miniH))
+        frame.layoutParams = lp
+    }
+
     // ------------------------------------------------------------------ full screen
 
     fun enterFull() {
         if (released || isFull) return
         if (mini) setMini(false)
         savedLp = FrameLayout.LayoutParams(frame.layoutParams as FrameLayout.LayoutParams)
+        savedRect = lastRect
         isFull = true
         val vs = player?.videoSize
         fullLandscape = vs == null || vs.width == 0 || vs.width >= vs.height
@@ -767,7 +856,7 @@ class InPagePlayer(
         act.requestedOrientation = if (fullLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     }
 
-    private fun exitFullQuiet() {
+    private fun exitFullQuiet(requestRect: Boolean = true) {
         if (!isFull) return
         isFull = false
         locked = false
@@ -777,10 +866,16 @@ class InPagePlayer(
         onFullChanged(false)
         applyLayout()
         applyLockState()
-        // back to the video's place in the page; the page reports the exact spot again in a moment
-        val r = lastRect
-        if (r != null) place(r[0], r[1], r[2], r[3], r[4], r[5])
-        else savedLp?.let { frame.layoutParams = it }
+        // straight back to the spot it had in the page (not the stale rectangle of the rotated screen) ...
+        val r = savedRect
+        if (r != null) { lastRect = r; if (!pendingMini) place(r[0], r[1], r[2], r[3], r[4], r[5]) }
+        else savedLp?.let { frame.layoutParams = it; frame.visibility = View.VISIBLE }
+        showControls(true)
+        // ... and let the page confirm it after the screen has turned back
+        if (requestRect) {
+            onNeedRect(false)
+            frame.postDelayed({ if (!released && !isFull) onNeedRect(false) }, 450)
+        }
     }
 
     fun exitFull() { exitFullQuiet() }
@@ -790,8 +885,8 @@ class InPagePlayer(
     /** Puts the player exactly over the page's video (pixels, relative to the root layout). [clip] = the visible web area. */
     fun place(x: Float, y: Float, w: Float, h: Float, clipTop: Float, clipBottom: Float) {
         if (released || w < 40 || h < 40) return
+        if (isFull || pendingMini) return
         lastRect = floatArrayOf(x, y, w, h, clipTop, clipBottom)
-        if (isFull) return
         val visible = (minOf(y + h, clipBottom) - maxOf(y, clipTop)) / h
         if (mini) {
             // the page scrolled back to the video: the mini window goes home on its own (unless the user asked for it)
@@ -814,8 +909,13 @@ class InPagePlayer(
         mini = on
         if (on) {
             val lp = frame.layoutParams as FrameLayout.LayoutParams
-            val w = minOf(px(230), (root.width * 0.62f).toInt())
-            val h = (w * 9f / 16f).toInt()
+            val vs = player?.videoSize
+            val ratio = if (vs != null && vs.width > 0 && vs.height > 0) (vs.width.toFloat() / vs.height).coerceIn(0.5f, 2.4f) else 16f / 9f
+            var w: Int; var h: Int
+            if (ratio >= 1f) { w = minOf(px(230), (root.width * 0.62f).toInt()); h = (w / ratio).toInt() }
+            else { h = minOf(px(220), (root.height * 0.38f).toInt()); w = (h * ratio).toInt() }
+            if (w < px(140)) { w = px(140); h = (w / ratio).toInt() }
+            miniW = w; miniH = h
             lp.width = w; lp.height = h
             lp.leftMargin = (root.width - w - px(10)).coerceAtLeast(0)
             lp.topMargin = (root.height - h - px(120)).coerceAtLeast(0)
@@ -845,8 +945,13 @@ class InPagePlayer(
 
     fun position(): Long = player?.currentPosition ?: 0L
 
+    /** The app went to the background / the screen turned off: stop the picture (sound only continues with Background play). */
+    fun onHostPause() {
+        if (!Prefs.bgPlay) player?.pause()
+    }
+
     /** [restoreWeb] = give the video back to the page (its player is shown again, paused). */
-    fun close(restoreWeb: Boolean) {
+    fun close(restoreWeb: Boolean, byUser: Boolean = true) {
         if (released) return
         if (isFull) exitFullQuiet()
         released = true
@@ -859,7 +964,8 @@ class InPagePlayer(
         } catch (_: Exception) {}
         try { frame.removeCallbacks(tick); frame.removeCallbacks(hideControls); fx.removeCallbacks(hideFx); view.player = null; player?.release() } catch (_: Exception) {}
         player = null
+        try { root.removeOnLayoutChangeListener(rootLayout) } catch (_: Exception) {}
         root.removeView(frame)
-        onClosed(restoreWeb)
+        onClosed(restoreWeb, byUser)
     }
 }

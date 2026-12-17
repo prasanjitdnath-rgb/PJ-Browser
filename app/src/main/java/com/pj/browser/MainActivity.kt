@@ -259,6 +259,7 @@ class MainActivity : AppCompatActivity() {
             createTab(launchUrl ?: Prefs.home)
         }
         applyFullscreen()
+        NewsFeed.prefetch()
     }
 
     private val holdOn = Runnable {
@@ -274,6 +275,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         handler.removeCallbacks(saveRun)
         saveSessionNow()
+        inPage?.onHostPause()
         closeInPage(true)
         if (Prefs.bgPlay) {
             // keep the page alive; the foreground service + notification keep audio/video playing
@@ -298,6 +300,7 @@ class MainActivity : AppCompatActivity() {
             tabs.forEach { it.webView.clearCache(true); it.webView.clearHistory() }
         }
         if (ShortcutStore.version != shortcutVersion) { shortcutVersion = ShortcutStore.version; refreshHome() }
+        if (NewsFeed.signature() != newsSig) { newsSig = NewsFeed.signature(); NewsFeed.prefetch(); refreshHome() }
         tabs.forEach { t -> if (applyTabSettings(t) && t === current && t.url.startsWith("http")) t.webView.reload() }
         current?.webView?.onResume()
         applyFullscreen()
@@ -333,6 +336,8 @@ class MainActivity : AppCompatActivity() {
         if (url == HOME) wv.loadDataWithBaseURL(HOME, HomePage.render(this), "text/html", "utf-8", HOME)
         else wv.loadUrl(url)
     }
+
+    private var newsSig = NewsFeed.signature()
 
     private fun refreshHome() {
         tabs.filter { isHomeUrl(it.url) }.forEach { loadUrlOrHome(it.webView, HOME) }
@@ -565,6 +570,13 @@ class MainActivity : AppCompatActivity() {
                     "pj" -> {
                         if (u.host == "search") view.loadUrl(Prefs.searchUrl(u.getQueryParameter("q") ?: ""))
                         if (u.host == "addshortcut") showShortcutDialog(null)
+                        if (u.host == "news") {
+                            val off = (u.getQueryParameter("offset") ?: "0").toIntOrNull() ?: 0
+                            Bg.io.execute {
+                                val json = try { NewsFeed.pageJson(off) } catch (_: Throwable) { "{\"offset\":$off,\"items\":[],\"done\":true,\"error\":true}" }
+                                runOnUiThread { try { view.evaluateJavascript("window.__pjNews&&window.__pjNews($json)", null) } catch (_: Exception) {} }
+                            }
+                        }
                         if (u.host == "retry") {
                             val target = u.getQueryParameter("u")
                             if (!target.isNullOrBlank()) { tab.gesture.add(stripHash(target)); view.loadUrl(target) }
@@ -596,7 +608,7 @@ class MainActivity : AppCompatActivity() {
                     tab.gsiCookies = true
                     view.post { CookieManager.getInstance().setAcceptThirdPartyCookies(view, true) }
                 }
-                if (!request.isForMainFrame && AdBlocker.shouldBlock(request.url, tab.pageHost) && !AdBlocker.fromYoutube(request.requestHeaders["Referer"])) {
+                if (!request.isForMainFrame && !isHomeUrl(tab.url) && AdBlocker.shouldBlock(request.url, tab.pageHost) && !AdBlocker.fromYoutube(request.requestHeaders["Referer"])) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 if (request.method == "GET") {
@@ -611,10 +623,17 @@ class MainActivity : AppCompatActivity() {
                 return null
             }
 
+            // pages that change without loading again (single-page sites, back / forward): the in-page player belongs to the old page
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                val ip = inPage
+                if (ip != null && ip.tab === tab && url.substringBefore('#') != inPageUrl.substringBefore('#')) closeInPage(true)
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab.url = url
                 tab.pageHost = hostOf(url)
-                if (inPage?.tab === tab) closeInPage(false)
+                if (inPage?.tab === tab) closeInPage(true)
                 NetBoost.prewarm(tab.pageHost)
                 NetBoost.pageStarted()
                 tab.slowScripted = false
@@ -998,8 +1017,7 @@ class MainActivity : AppCompatActivity() {
         btnReload.setImageResource(if (tab.loading) R.drawable.ic_close else R.drawable.ic_refresh)
         btnReload.contentDescription = if (tab.loading) "Stop" else "Refresh"
         val count = synchronized(tab.media) { tab.media.size }
-        mediaBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
-        mediaBadge.text = if (count > 99) "99+" else count.toString()
+        mediaBadge.visibility = View.GONE   // no number on the download button of the toolbar
         tabCount.text = tabs.size.toString()
         updatePlayChip(tab)
     }
@@ -1600,6 +1618,7 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ PJ Player inside the web page (replaces the site's player)
 
     private var inPage: InPagePlayer? = null
+    private var inPageUrl: String = ""
 
     /** The in-page player went full screen (hide the system bars, keep the screen on) or came back into the page. */
     private fun onInPageFull(full: Boolean) {
@@ -1615,10 +1634,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The browser (not the user) ends the in-page player: tab switch, new page, app paused ... */
     private fun closeInPage(restoreWeb: Boolean) {
         val ip = inPage ?: return
         inPage = null
-        ip.close(restoreWeb)
+        ip.close(restoreWeb, byUser = false)
     }
 
     private fun onVideoRect(tab: Tab, d: JSONObject) {
@@ -1656,10 +1676,11 @@ class MainActivity : AppCompatActivity() {
         val pick = pickPjSource(tab, main) ?: bestSniffedStream(tab)?.let { VideoInfo(it.url, main.posMs, main.title, main.ref) } ?: return
         val p = InPagePlayer(
             this, root, tab, pick.src, pick.posMs, pick.ref ?: tab.url,
-            onClosed = { restore ->
+            onClosed = { restore, byUser ->
                 if (inPage?.tab === tab) inPage = null
                 if (restore) {
-                    tab.embedClosedFor = tab.url
+                    // only when the USER sent it back to the site's player: do not put PJ Player on it again on this page
+                    if (byUser) tab.embedClosedFor = tab.url
                     tab.webView.evaluateJavascript("window.__pjEmbedApply&&window.__pjEmbedApply(false)", null)
                 }
             },
@@ -1668,9 +1689,11 @@ class MainActivity : AppCompatActivity() {
                 openInPjPlayer(tab, VideoInfo(pick.src, pos, pick.title, pick.ref), false, true)
             },
             onFullChanged = { full -> onInPageFull(full) },
+            onNeedRect = { reveal -> tab.webView.evaluateJavascript("window.__pjEmbedRefresh&&window.__pjEmbedRefresh($reveal)", null) },
             autoPlay = !(d.optJSONObject("i")?.optBoolean("paused", false) ?: false)
         )
         inPage = p
+        inPageUrl = tab.url
         p.place(x, y, w, h, oy, oy + container.height)
         tab.webView.evaluateJavascript("window.__pjEmbedApply&&window.__pjEmbedApply(true)", null)
     }

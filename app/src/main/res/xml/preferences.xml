@@ -88,6 +88,44 @@
             app:title="Clear browsing data now" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="News on the start page">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:icon="@drawable/ic_newspaper"
+            app:key="news_enabled"
+            app:singleLineTitle="false"
+            app:summary="Show the latest headlines under the shortcuts (10 at a time, more while you scroll)"
+            app:title="Show news" />
+        <ListPreference
+            app:defaultValue="IN"
+            app:dependency="news_enabled"
+            app:entries="@array/news_country_names"
+            app:entryValues="@array/news_country_values"
+            app:icon="@drawable/ic_globe"
+            app:key="news_country"
+            app:singleLineTitle="false"
+            app:title="News country"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:defaultValue="top"
+            app:dependency="news_enabled"
+            app:entries="@array/news_type_names"
+            app:entryValues="@array/news_type_values"
+            app:icon="@drawable/ic_tune"
+            app:key="news_type"
+            app:singleLineTitle="false"
+            app:title="News type"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:dependency="news_enabled"
+            app:dialogTitle="Ad code (HTML or script tag)"
+            app:icon="@drawable/ic_code"
+            app:key="news_ad_code"
+            app:singleLineTitle="false"
+            app:summary="Optional: your own ad tag (HTML / script). It is shown after every 10 headlines. Leave empty for no ads."
+            app:title="Ads between news" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Display">
         <SwitchPreferenceCompat
             app:defaultValue="false"

@@ -235,7 +235,24 @@ object Scripts {
           var r=f.getBoundingClientRect(), sx=r.width/(d.o.vw||r.width), sy=r.height/(d.o.vh||r.height);
           up2({o:{x:r.left+d.o.x*sx,y:r.top+d.o.y*sy,w:d.o.w*sx,h:d.o.h*sy,vw:innerWidth,vh:innerHeight},i:d.i,moving:d.moving});
         } else if(d.__pjEmbed===1){ apply(!!d.on); }
+        else if(d.__pjRefresh===1){ var vv=emb.cur||emb.v; if(vv&&document.contains(vv)) setTimeout(function(){ report(vv,false); },60); }
       });
+      // Native side asks "where is the video now?" (after full screen, rotation, or to bring the page back to the video)
+      window.__pjEmbedRefresh=function(reveal){
+        try{
+          var v=emb.cur||emb.v;
+          if(v&&document.contains(v)){
+            if(reveal){ try{ v.scrollIntoView({block:'center',inline:'nearest'}); }catch(e){} }
+            setTimeout(function(){ report(v,false); }, reveal?180:40);
+          } else if(emb.child){
+            var fs=document.getElementsByTagName('iframe');
+            for(var i=0;i<fs.length;i++){ if(fs[i].contentWindow===emb.child){ if(reveal){ try{ fs[i].scrollIntoView({block:'center'}); }catch(e){} } break; } }
+            setTimeout(function(){ try{ emb.child.postMessage({__pjRefresh:1},'*'); }catch(e){} }, reveal?180:40);
+          }
+        }catch(e){}
+      };
+      // back / forward restores the page from the browser's memory: its video must not stay hidden
+      window.addEventListener('pageshow',function(e){ if(e.persisted&&emb.hidden) apply(false); });
       var report=function(v,moving){
         if(!v||v.videoWidth<2) return;
         var r=v.getBoundingClientRect(); if(r.width<180||r.height<100) return;

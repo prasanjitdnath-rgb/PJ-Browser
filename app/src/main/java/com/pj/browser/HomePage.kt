@@ -43,6 +43,11 @@ object HomePage {
             sb.append("    <a href=\"$href\">$inner$name</a>\n")
         }
         sb.append("    <a href=\"pj://addshortcut\"><span>\uFF0B</span>Add</a>\n")
-        return template.replace(Regex("<!--TILES-->[\\s\\S]*?<!--/TILES-->"), Regex.escapeReplacement(sb.toString()))
+        var html = template.replace(Regex("<!--TILES-->[\\s\\S]*?<!--/TILES-->"), Regex.escapeReplacement(sb.toString()))
+        html = if (NewsFeed.enabled()) {
+            html.replace("__NEWS_TITLE__", TextUtils.htmlEncode(NewsFeed.title()))
+                .replace("__NEWS_AD__", org.json.JSONObject.quote(NewsFeed.adCode()).replace("</", "<\\/"))
+        } else html.replace(Regex("<!--NEWS-->[\\s\\S]*?<!--/NEWS-->"), "")
+        return html
     }
 }

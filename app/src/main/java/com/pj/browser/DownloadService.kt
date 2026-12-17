@@ -34,7 +34,7 @@ class DownloadService : Service() {
         super.onCreate()
         nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         }
         ServiceCompat.startForeground(
             this, NOTIF_ID, progressNotification(0, 0, true),

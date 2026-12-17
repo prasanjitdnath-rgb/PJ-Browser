@@ -54,4 +54,70 @@
         <item>light</item>
         <item>off</item>
     </string-array>
+    <string-array name="news_country_names">
+        <item>India</item>
+        <item>United States</item>
+        <item>United Kingdom</item>
+        <item>Canada</item>
+        <item>Australia</item>
+        <item>New Zealand</item>
+        <item>Ireland</item>
+        <item>Singapore</item>
+        <item>Malaysia</item>
+        <item>Philippines</item>
+        <item>South Africa</item>
+        <item>Nigeria</item>
+        <item>Kenya</item>
+        <item>Pakistan</item>
+        <item>Bangladesh</item>
+        <item>Sri Lanka</item>
+        <item>Nepal</item>
+        <item>United Arab Emirates</item>
+        <item>Saudi Arabia</item>
+    </string-array>
+    <string-array name="news_country_values">
+        <item>IN</item>
+        <item>US</item>
+        <item>GB</item>
+        <item>CA</item>
+        <item>AU</item>
+        <item>NZ</item>
+        <item>IE</item>
+        <item>SG</item>
+        <item>MY</item>
+        <item>PH</item>
+        <item>ZA</item>
+        <item>NG</item>
+        <item>KE</item>
+        <item>PK</item>
+        <item>BD</item>
+        <item>LK</item>
+        <item>NP</item>
+        <item>AE</item>
+        <item>SA</item>
+    </string-array>
+    <string-array name="news_type_names">
+        <item>Top stories</item>
+        <item>Business</item>
+        <item>Stock market</item>
+        <item>Politics</item>
+        <item>International</item>
+        <item>Technology</item>
+        <item>Sports</item>
+        <item>Entertainment</item>
+        <item>Science</item>
+        <item>Health</item>
+    </string-array>
+    <string-array name="news_type_values">
+        <item>top</item>
+        <item>business</item>
+        <item>stock</item>
+        <item>politics</item>
+        <item>world</item>
+        <item>tech</item>
+        <item>sports</item>
+        <item>entertainment</item>
+        <item>science</item>
+        <item>health</item>
+    </string-array>
 </resources>
