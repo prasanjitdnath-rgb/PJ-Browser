@@ -106,8 +106,17 @@ object Scripts {
         .replace("%FAST%", Prefs.fastLoad.toString())
         .replace("%SKIPON%", Prefs.autoSkip.toString())
         .replace("%SKIPRULES%", if (includeRules) SkipRules.toJson() else "[]") +
-        EXTRA.replace("%EMBED%", Prefs.inPagePlayer.toString()) + (if (Prefs.savePasswords) PASS else "") + AdBlocker.cosmeticScript()
+        STEALTH + EXTRA.replace("%EMBED%", Prefs.inPagePlayer.toString()) + (if (Prefs.savePasswords) PASS else "") + AdBlocker.cosmeticScript()
 
+
+    /** Android WebView has no window.chrome (every real Chrome has): bot / security checks use that to refuse "unsafe browsers". */
+    private val STEALTH: String = """
+(function(){ try{
+  if(!window.chrome){
+    Object.defineProperty(window,'chrome',{value:{app:{isInstalled:false},runtime:{},loadTimes:function(){return {};},csi:function(){return {};}},configurable:true,writable:true});
+  }
+}catch(e){} })();
+"""
 
     /** All frames: animated loading thumbnail (instead of the grey default poster) + video info for full-screen handling. */
     private val EXTRA: String = """
@@ -171,15 +180,43 @@ object Scripts {
   try{
     var EMBED=%EMBED%;
     if(EMBED){
-      var emb={v:null,child:null,hidden:false,raf:0,cur:null};
+      var emb={v:null,child:null,hidden:false,raf:0,cur:null,wraps:[]};
+      // the layers around the video that belong to the site's player (skin, controls, ad / poster overlays) have about the video's size
+      var wrapsOf=function(v){
+        var out=[]; try{
+          var r=v.getBoundingClientRect(), p=v.parentElement;
+          for(var d=0;p&&d<6&&p!==document.body&&p!==document.documentElement;d++,p=p.parentElement){
+            var q=p.getBoundingClientRect();
+            if(q.width>=r.width*0.9&&q.width<=r.width*1.2+8&&q.height>=r.height*0.9&&q.height<=r.height*1.35+8) out.push(p); else break;
+          }
+        }catch(e){}
+        return out;
+      };
+      var hideEl=function(el,on){
+        if(on){ el.style.setProperty('visibility','hidden','important'); } else { el.style.removeProperty('visibility'); }
+      };
       var apply=function(on){
         try{
           if(emb.v){
-            if(on){ emb.v.pause(); emb.v.style.setProperty('visibility','hidden','important'); emb.hidden=true; }
-            else { emb.v.style.removeProperty('visibility'); emb.hidden=false; }
+            if(on){
+              emb.v.pause(); emb.wraps=wrapsOf(emb.v);
+              hideEl(emb.v,true); for(var i=0;i<emb.wraps.length;i++) hideEl(emb.wraps[i],true);
+              emb.hidden=true;
+            } else {
+              hideEl(emb.v,false); for(var j=0;j<emb.wraps.length;j++) hideEl(emb.wraps[j],false);
+              emb.wraps=[]; emb.hidden=false;
+            }
           } else if(emb.child){ emb.child.postMessage({__pjEmbed:1,on:on},'*'); }
         }catch(e){}
       };
+      // while PJ Player is on top, the site cannot start its own player again
+      try{
+        var origPlay=HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play=function(){
+          if(emb.hidden&&this===emb.v){ try{ this.pause(); }catch(x){} return Promise.resolve(); }
+          return origPlay.apply(this,arguments);
+        };
+      }catch(e){}
       window.__pjEmbedApply=apply;
       var up2=function(m){
         if(window.top===window){
@@ -204,13 +241,30 @@ object Scripts {
         var r=v.getBoundingClientRect(); if(r.width<180||r.height<100) return;
         emb.v=v;
         up2({o:{x:r.left,y:r.top,w:r.width,h:r.height,vw:innerWidth,vh:innerHeight},
-             i:{src:v.currentSrc||v.src||'',pos:v.currentTime||0,live:(v.duration===Infinity),ref:location.href,title:document.title},moving:moving});
+             i:{src:v.currentSrc||v.src||'',pos:v.currentTime||0,live:(v.duration===Infinity),paused:!!v.paused,ref:location.href,title:document.title},moving:moving});
       };
       document.addEventListener('playing',function(e){
         var t=e.target; if(!t||t.tagName!=='VIDEO') return;
         if(emb.hidden&&t===emb.v){ try{ t.pause(); }catch(x){} return; }   // the page tried to restart its own player
         if(!emb.hidden){ emb.cur=t; report(t,false); }
       },true);
+      // replace the site's player as soon as its video is known (not only after the first play), and keep looking for a while
+      document.addEventListener('loadedmetadata',function(e){
+        var t=e.target; if(!t||t.tagName!=='VIDEO'||emb.hidden) return;
+        emb.cur=t; report(t,false);
+      },true);
+      var tries=0;
+      var look=setInterval(function(){
+        if(++tries>45){ clearInterval(look); return; }
+        if(emb.hidden) return;
+        var m=document.getElementsByTagName('video'), best=null, ba=0;
+        for(var i=0;i<m.length;i++){
+          var v=m[i]; if(v.videoWidth<2) continue;
+          var r=v.getBoundingClientRect(), a=r.width*r.height;
+          if(r.width>=180&&r.height>=100&&a>ba){ best=v; ba=a; }
+        }
+        if(best){ emb.cur=best; report(best,false); }
+      },1500);
       var settle=0;
       var onScroll=function(){
         if(emb.cur&&!emb.raf) emb.raf=requestAnimationFrame(function(){ emb.raf=0; if(emb.cur&&document.contains(emb.cur)) report(emb.cur,true); });

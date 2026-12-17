@@ -157,6 +157,18 @@ object AdBlocker {
     /** Never touched by the URL-pattern rules (video and image delivery that merely looks "ad-like"). */
     private val safeHosts = listOf("googlevideo.com", "ytimg.com", "ggpht.com", "dmcdn.net", "gstatic.com", "googleapis.com", "fbcdn.net")
 
+    /** Human-check / security-check services: blocking them makes sites say "browser not secure" or loop on "checking your browser". */
+    private val securityHosts = listOf(
+        "challenges.cloudflare.com", "hcaptcha.com", "recaptcha.net", "arkoselabs.com", "funcaptcha.com",
+        "geetest.com", "captcha-delivery.com", "friendlycaptcha.com", "mtcaptcha.com"
+    )
+
+    private fun isSecurityCheck(uri: Uri): Boolean {
+        val host = uri.host?.lowercase() ?: return false
+        if (securityHosts.any { host == it || host.endsWith(".$it") }) return true
+        return (host == "www.google.com" || host == "google.com") && (uri.path ?: "").startsWith("/recaptcha")
+    }
+
     private val pathPatterns = listOf(
         Regex("(^|[/._-])(adserver|adservice|adframe|adsbygoogle|pagead|popunder|popads|doubleclick|googlesyndication|admanager|prebid|adsystem)([/._?&=-]|$)"),
         Regex("/(ads?|banners?|adverts?|advertising|sponsored|popups?)/"),
@@ -238,6 +250,7 @@ object AdBlocker {
         if (m == OFF) return false
         if (pageHost.isNotEmpty() && siteAllowed(pageHost)) return false
         val host = uri.host ?: return false
+        if (isSecurityCheck(uri)) return false
         val strong = m == STRONG
         if (hostBlocked(host, strong) || (strong && urlBlocked(uri, pageHost))) {
             blocked.incrementAndGet()
@@ -252,6 +265,7 @@ object AdBlocker {
         if (m == OFF) return false
         if (pageHost.isNotEmpty() && siteAllowed(pageHost)) return false
         val host = uri.host ?: return false
+        if (isSecurityCheck(uri)) return false
         val strong = m == STRONG
         val hit = hostBlocked(host, strong) || (strong && !userTapped && urlBlocked(uri, pageHost))
         if (hit) blocked.incrementAndGet()

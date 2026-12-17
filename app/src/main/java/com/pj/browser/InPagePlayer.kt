@@ -11,7 +11,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.BatteryManager
+import android.media.AudioManager
 import android.os.Process
+import android.provider.Settings
 import android.net.TrafficStats
 import android.view.GestureDetector
 import android.view.Gravity
@@ -71,7 +73,9 @@ class InPagePlayer(
     /** "Open in full player" (the separate PlayerActivity with every extra) */
     private val onFullscreen: (positionMs: Long) -> Unit,
     /** true = this player went full screen (system bars should hide), false = it came back into the page */
-    private val onFullChanged: (Boolean) -> Unit
+    private val onFullChanged: (Boolean) -> Unit,
+    /** false = the website's video was paused when PJ Player took over (it waits for a tap on play) */
+    private val autoPlay: Boolean = true
 ) {
     private val dp = act.resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).toInt()
@@ -89,6 +93,7 @@ class InPagePlayer(
     private lateinit var titleView: TextView
     private lateinit var clockView: TextView
     private lateinit var btnMore: ImageButton
+    private lateinit var btnBoost: ImageButton
     private lateinit var btnLock: ImageButton
     private lateinit var boostBox: LinearLayout
     private lateinit var netText: TextView
@@ -129,6 +134,18 @@ class InPagePlayer(
     private var fullLandscape = true
     private var lastRect: FloatArray? = null
     private var savedLp: FrameLayout.LayoutParams? = null
+
+    // swipe gestures: 1 = brightness (left half), 2 = volume (right half), 3 = seek (sideways)
+    private var gMode = 0
+    private var gStart = 0f
+    private var gSeek = -1L
+    private val startBrightness = act.window.attributes.screenBrightness
+
+    private fun currentBrightness(): Float {
+        val b = act.window.attributes.screenBrightness
+        if (b >= 0f) return b
+        return try { Settings.System.getInt(act.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f } catch (_: Exception) { 0.5f }
+    }
 
     private val hideControls = Runnable { hideNow() }
 
@@ -195,7 +212,7 @@ class InPagePlayer(
             override fun onTracksChanged(tracks: Tracks) = updateQualityChip()
         })
         p.prepare()
-        p.playWhenReady = true
+        p.playWhenReady = autoPlay
         p.playbackParameters = PlaybackParameters(speed)
         player = p
 
@@ -272,7 +289,8 @@ class InPagePlayer(
 
         // ---- right: rocket + network speed
         boostBox = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        boostBox.addView(icon(R.drawable.ic_rocket, "Network speed", 48, 10) { showNetInfo() })
+        btnBoost = icon(R.drawable.ic_rocket, "Network speed", 48, 10) { showNetInfo() }
+        boostBox.addView(btnBoost)
         netText = TextView(act).apply { setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; text = "0 Kb/s" }
         boostBox.addView(netText)
         controls.addView(boostBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = px(12) })
@@ -351,10 +369,25 @@ class InPagePlayer(
         btnLock.visibility = if (isFull) View.VISIBLE else View.GONE
         netText.visibility = if (isFull) View.VISIBLE else View.GONE
         boostBox.visibility = if (mini) View.GONE else View.VISIBLE
-        val bp = if (small) 56 else 72
+        // small icons while the video plays inside the page, normal size in full screen
+        val bp = if (small) 40 else 72
         btnPlay.layoutParams = (btnPlay.layoutParams as FrameLayout.LayoutParams).apply { width = px(bp); height = px(bp) }
-        topBar.setPadding(px(if (isFull && !portraitFull) 24 else 6), px(if (portraitFull) 34 else 6), px(if (isFull && !portraitFull) 24 else 6), px(14))
-        bottomBox.setPadding(px(if (isFull && !portraitFull) 28 else 14), px(26), px(if (isFull && !portraitFull) 28 else 14), px(if (isFull) 14 else 8))
+        btnPlay.setPadding(px(if (small) 8 else 14), px(if (small) 8 else 14), px(if (small) 8 else 14), px(if (small) 8 else 14))
+        fun resize(b: ImageButton, size: Int, pad: Int) {
+            b.layoutParams = b.layoutParams.apply { width = px(size); height = px(size) }
+            b.setPadding(px(pad), px(pad), px(pad), px(pad))
+        }
+        val bs = if (small) 30 else 46
+        val bpad = if (small) 7 else 10
+        resize(btnMini, bs, bpad); resize(btnDl, bs, bpad); resize(btnFs, bs, bpad)
+        resize(btnMore, if (small) 30 else 44, if (small) 7 else 10)
+        resize(btnBoost, if (small) 30 else 48, if (small) 7 else 10)
+        tCur.textSize = if (small) 11f else 14f
+        tDur.textSize = if (small) 11f else 14f
+        seek.layoutParams = seek.layoutParams.apply { height = px(if (small) 22 else 34) }
+        seek.setPadding(px(if (small) 10 else 14), 0, px(if (small) 10 else 14), 0)
+        topBar.setPadding(px(if (isFull && !portraitFull) 24 else 4), px(if (portraitFull) 34 else 4), px(if (isFull && !portraitFull) 24 else 4), px(if (small) 8 else 14))
+        bottomBox.setPadding(px(if (isFull && !portraitFull) 28 else if (small) 8 else 14), px(if (small) 16 else 26), px(if (isFull && !portraitFull) 28 else if (small) 8 else 14), px(if (isFull) 14 else 4))
         // the buttons
         for (v in listOf<View>(btnSpeed, btnMini, btnDl, btnFs)) (v.parent as? ViewGroup)?.removeView(v)
         btnFs.setImageResource(if (isFull) R.drawable.ic_screen_rotation else R.drawable.ic_fullscreen)
@@ -434,6 +467,46 @@ class InPagePlayer(
                 return true
             }
 
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (e1 == null || locked || mini || held) return false
+                val w = touch.width.coerceAtLeast(1)
+                val h = touch.height.coerceAtLeast(1)
+                if (gMode == 0) {
+                    val ax = abs(e2.x - e1.x); val ay = abs(e2.y - e1.y)
+                    if (maxOf(ax, ay) < px(10)) return true
+                    gMode = if (ax > ay) 3 else if (e1.x < w / 2f) 1 else 2
+                    when (gMode) {
+                        1 -> gStart = currentBrightness()
+                        2 -> { val am = act.getSystemService(Context.AUDIO_SERVICE) as AudioManager; gStart = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() }
+                        3 -> gStart = (player?.currentPosition ?: 0L).toFloat()
+                    }
+                    hideNow()
+                }
+                when (gMode) {
+                    1 -> {
+                        val b = (gStart + (e1.y - e2.y) / h * 1.15f).coerceIn(0.02f, 1f)
+                        act.window.attributes = act.window.attributes.apply { screenBrightness = b }
+                        bubble("Brightness  ${(b * 100).toInt()}%", 0)
+                    }
+                    2 -> {
+                        val am = act.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        val v = (gStart + (e1.y - e2.y) / h * max * 1.2f).toInt().coerceIn(0, max)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
+                        bubble("Volume  ${if (max > 0) v * 100 / max else 0}%", 0)
+                    }
+                    3 -> {
+                        // every small step of the finger = 2 seconds back / forward
+                        val steps = ((e2.x - e1.x) / px(14)).toInt()
+                        val dur = durationMs().takeIf { it > 0 } ?: Long.MAX_VALUE
+                        gSeek = (gStart.toLong() + steps * 2000L).coerceIn(0L, dur)
+                        val d = (gSeek - gStart.toLong()) / 1000
+                        bubble((if (d >= 0) "+${d}s" else "${d}s") + "   (" + fmtTime(gSeek) + ")", 0)
+                    }
+                }
+                return true
+            }
+
             override fun onLongPress(e: MotionEvent) {
                 val p = player ?: return
                 if (!locked && Prefs.holdEnabled && p.isPlaying) {
@@ -446,6 +519,9 @@ class InPagePlayer(
         touch.setOnTouchListener { _, e ->
             gd.onTouchEvent(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                if (gMode == 3 && gSeek >= 0 && e.actionMasked == MotionEvent.ACTION_UP) player?.seekTo(gSeek)
+                if (gMode != 0) fx.postDelayed(hideFx, 600)
+                gMode = 0; gSeek = -1L
                 if (held) { held = false; player?.playbackParameters = PlaybackParameters(speed); fx.visibility = View.GONE }
             }
             true
@@ -774,6 +850,7 @@ class InPagePlayer(
         if (released) return
         if (isFull) exitFullQuiet()
         released = true
+        try { act.window.attributes = act.window.attributes.apply { screenBrightness = startBrightness } } catch (_: Exception) {}
         try {
             player?.let { p ->
                 val dur = p.duration

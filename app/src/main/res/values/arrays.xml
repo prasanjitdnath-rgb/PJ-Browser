@@ -44,4 +44,14 @@
     </string-array>
     <string-array name="proxy_type_names"><item>HTTP</item><item>SOCKS5</item></string-array>
     <string-array name="proxy_type_values"><item>http</item><item>socks5</item></string-array>
+    <string-array name="adblock_names">
+        <item>Strong - ads, trackers, pop-ups, overlays</item>
+        <item>Light - only well-known ad servers (partly off)</item>
+        <item>Off</item>
+    </string-array>
+    <string-array name="adblock_values">
+        <item>strong</item>
+        <item>light</item>
+        <item>off</item>
+    </string-array>
 </resources>

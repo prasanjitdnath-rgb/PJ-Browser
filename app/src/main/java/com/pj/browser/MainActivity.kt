@@ -55,6 +55,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -417,6 +418,31 @@ class MainActivity : AppCompatActivity() {
 
     private val passFlow by lazy { PassFlow(this) }
 
+    /**
+     * Modern Chrome also tells websites who it is through "client hints" (Sec-CH-UA headers and navigator.userAgentData).
+     * A WebView with a changed user agent sends none, which makes banks, Google, Cloudflare etc. say "this browser is not secure".
+     * This gives the same brand list a real Chrome sends.
+     */
+    private fun applyUaMetadata(wv: WebView, desktop: Boolean) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+        try {
+            val ua = wv.settings.userAgentString ?: return
+            val m = Regex("Chrome/((\\d+)\\.[\\d.]+)").find(ua) ?: return
+            val full = m.groupValues[1]
+            val major = m.groupValues[2]
+            fun brand(b: String, ver: String, fullVer: String) =
+                UserAgentMetadata.BrandVersion.Builder().setBrand(b).setMajorVersion(ver).setFullVersion(fullVer).build()
+            val md = UserAgentMetadata.Builder()
+                .setBrandVersionList(listOf(brand("Not.A/Brand", "24", "24.0.0.0"), brand("Chromium", major, full), brand("Google Chrome", major, full)))
+                .setFullVersion(full)
+                .setPlatform(if (desktop) "Linux" else "Android")
+                .setMobile(!desktop)
+                .build()
+            WebSettingsCompat.setUserAgentMetadata(wv.settings, md)
+        } catch (_: Throwable) {
+        }
+    }
+
     private val chromeUa: String? by lazy {
         try {
             WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace(Regex("Version/\\d+(\\.\\d+)? "), "").takeIf { it.isNotBlank() }
@@ -451,6 +477,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             chromeUa?.let { wv.settings.userAgentString = it }
         }
+        applyUaMetadata(wv, tab.desktop)
         // do not tell websites this is an embedded WebView (Google blocks sign-in from those)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             try { WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) } catch (_: Exception) {}
@@ -711,7 +738,7 @@ class MainActivity : AppCompatActivity() {
             tab.url = saved.url
             tab.desktop = saved.desktop
             tab.thumb = saved.thumb
-            if (saved.desktop) wv.settings.userAgentString = DESKTOP_UA
+            if (saved.desktop) { wv.settings.userAgentString = DESKTOP_UA; applyUaMetadata(wv, true) }
             return tab
         }
         switchTo(tab)
@@ -1114,6 +1141,7 @@ class MainActivity : AppCompatActivity() {
         row(R.drawable.ic_desktop, "Desktop site", tab.desktop) {
             tab.desktop = !tab.desktop
             tab.webView.settings.userAgentString = if (tab.desktop) DESKTOP_UA else chromeUa
+            applyUaMetadata(tab.webView, tab.desktop)
             tab.webView.reload()
         }
         row(R.drawable.ic_fullscreen, "Full screen") { setFullscreenPref(true) }
@@ -1639,7 +1667,8 @@ class MainActivity : AppCompatActivity() {
                 closeInPage(true)
                 openInPjPlayer(tab, VideoInfo(pick.src, pos, pick.title, pick.ref), false, true)
             },
-            onFullChanged = { full -> onInPageFull(full) }
+            onFullChanged = { full -> onInPageFull(full) },
+            autoPlay = !(d.optJSONObject("i")?.optBoolean("paused", false) ?: false)
         )
         inPage = p
         p.place(x, y, w, h, oy, oy + container.height)

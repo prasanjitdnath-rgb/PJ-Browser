@@ -8,21 +8,25 @@
             app:entryValues="@array/search_values"
             app:icon="@drawable/ic_search"
             app:key="search_engine"
+            app:singleLineTitle="false"
             app:title="Default search engine"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:icon="@drawable/ic_edit"
             app:key="search_custom"
+            app:singleLineTitle="false"
             app:summary="Used when the engine is “Custom”. Put %s where the search words go, e.g. https://example.com/?q=%s"
             app:title="Custom search URL" />
         <Preference
             app:icon="@drawable/ic_refresh"
             app:key="reset_shortcuts"
+            app:singleLineTitle="false"
             app:summary="Long-press a shortcut on the home page to edit or delete it, tap Add to create one. This restores the default shortcuts."
             app:title="Reset home shortcuts" />
         <EditTextPreference
             app:icon="@drawable/ic_home"
             app:key="homepage"
+            app:singleLineTitle="false"
             app:summary="Leave empty to use the PJ Browser start page"
             app:title="Homepage" />
     </PreferenceCategory>
@@ -34,44 +38,52 @@
             app:entryValues="@array/adblock_values"
             app:icon="@drawable/ic_shield"
             app:key="adblock_mode"
+            app:singleLineTitle="false"
             app:title="Ad blocker"
             app:useSimpleSummaryProvider="true" />
         <Preference
             app:icon="@drawable/ic_check_circle"
             app:key="adblock_sites"
+            app:singleLineTitle="false"
             app:summary="Websites where the ad blocker is switched off (tap one to block ads there again)"
             app:title="Ad blocker: allowed sites" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_skip_next"
             app:key="auto_skip"
+            app:singleLineTitle="false"
             app:summary="Automatically taps the “Skip” button on video ads (YouTube, Dailymotion and any website you add)"
             app:title="Auto-skip ads" />
         <Preference
             app:icon="@drawable/ic_tune"
             app:key="skip_rules"
+            app:singleLineTitle="false"
             app:summary="Choose which websites and buttons are skipped, and add your own"
             app:title="Auto-skip rules" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:icon="@drawable/ic_cookie"
             app:key="block_3p_cookies"
+            app:singleLineTitle="false"
             app:title="Block third-party cookies" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_code"
             app:key="javascript"
+            app:singleLineTitle="false"
             app:summary="Turning this off breaks most websites"
             app:title="Enable JavaScript" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:icon="@drawable/ic_exit"
             app:key="clear_on_exit"
+            app:singleLineTitle="false"
             app:summary="Cookies, site data and history are removed when you close the app"
             app:title="Clear browsing data on exit" />
         <Preference
             app:icon="@drawable/ic_delete"
             app:key="clear_data"
+            app:singleLineTitle="false"
             app:summary="Cookies, cache, site data and history"
             app:title="Clear browsing data now" />
     </PreferenceCategory>
@@ -81,17 +93,20 @@
             app:defaultValue="false"
             app:icon="@drawable/ic_fullscreen"
             app:key="fullscreen"
+            app:singleLineTitle="false"
             app:summary="Hide the address bar, toolbar and system bars"
             app:title="Full screen view" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:icon="@drawable/ic_desktop"
             app:key="desktop_default"
+            app:singleLineTitle="false"
             app:title="Request desktop site by default" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:icon="@drawable/ic_dark_mode"
             app:key="dark_web"
+            app:singleLineTitle="false"
             app:summary="Darkens web pages when the phone is in dark mode"
             app:title="Dark mode for web pages" />
         <ListPreference
@@ -100,6 +115,7 @@
             app:entryValues="@array/text_size_values"
             app:icon="@drawable/ic_text_fields"
             app:key="text_size"
+            app:singleLineTitle="false"
             app:title="Text size"
             app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
@@ -109,18 +125,21 @@
             app:defaultValue="true"
             app:icon="@drawable/ic_speed"
             app:key="fast_load"
+            app:singleLineTitle="false"
             app:summary="Shows text first, loads images after, lazy-loads off-screen images and reuses cached pages when going back"
             app:title="Faster page loading" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_signal"
             app:key="slow_boost"
+            app:singleLineTitle="false"
             app:summary="On a slow connection (weak signal, 2G / 3G, Data Saver or very slow pages) text loads first, pictures last, videos are not pre-loaded and no data is spent on link pre-fetching"
             app:title="Slow-internet boost" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_image"
             app:key="page_images"
+            app:singleLineTitle="false"
             app:summary="Turn off to browse faster and save data (pages show without pictures)"
             app:title="Load images on pages" />
     </PreferenceCategory>
@@ -130,77 +149,90 @@
             app:defaultValue="false"
             app:icon="@drawable/ic_headset"
             app:key="bg_play"
+            app:singleLineTitle="false"
             app:summary="Keep video / audio playing when you leave the app or turn off the screen"
             app:title="Background play" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
-            app:icon="@drawable/ic_play"
+            app:icon="@drawable/ic_fullscreen"
             app:key="use_pj_player"
+            app:singleLineTitle="false"
             app:summary="When a website video goes full screen, open it in PJ Player instead (plain MP4 / HLS and most embedded players; YouTube and protected sites keep their own full screen)"
             app:title="Full screen opens PJ Player" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:icon="@drawable/ic_movie"
             app:key="in_page_player"
+            app:singleLineTitle="false"
             app:summary="Instead of the website's video player, PJ Player is drawn on top of the video inside the same page (not for YouTube and protected sites)"
             app:title="Replace the website's player with PJ Player" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_pip"
             app:key="in_page_mini"
+            app:singleLineTitle="false"
             app:summary="When you scroll away from the video, it keeps playing in a small floating window with a play / pause button"
             app:title="Floating mini window for in-page player" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_play"
             app:key="pj_play_btn"
+            app:singleLineTitle="false"
             app:summary="Show a floating button on pages that have a playable video"
             app:title="Play button on video pages" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_pip"
             app:key="pj_float_btn"
+            app:singleLineTitle="false"
             app:summary="A second button that opens the video in a floating mini window"
             app:title="Floating video button" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:icon="@drawable/ic_history"
             app:key="pj_continue_web"
+            app:singleLineTitle="false"
             app:summary="Off: PJ Player starts at 0:00. On: it continues from where the web page's video was"
             app:title="Continue from the web page position" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_music"
             app:key="auto_audio"
+            app:singleLineTitle="false"
             app:summary="Downloaded files that only contain sound (for example an MP4 with just audio) are saved as music (M4A)"
             app:title="Save audio-only videos as music" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_image"
             app:key="media_images"
+            app:singleLineTitle="false"
             app:summary="Include pictures in the “Media on this page” list (turn off to list only video and audio)"
             app:title="Show images in media list" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_check_circle"
             app:key="media_only_working"
+            app:singleLineTitle="false"
             app:summary="Hide links that do not respond. Working links are listed first, largest files at the top"
             app:title="Show only working links" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_history"
             app:key="resume_playback"
+            app:singleLineTitle="false"
             app:summary="Continue videos and music from where you stopped"
             app:title="Remember playback position" />
         <Preference
             app:icon="@drawable/ic_delete"
             app:key="clear_positions"
+            app:singleLineTitle="false"
             app:summary="Forget saved video and music positions"
             app:title="Clear saved positions" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_speed"
             app:key="hold_speed_enabled"
+            app:singleLineTitle="false"
             app:summary="Touch and hold a playing video to speed it up; release to return to normal"
             app:title="Hold-to-speed on video" />
         <ListPreference
@@ -210,6 +242,7 @@
             app:entryValues="@array/hold_speed_values"
             app:icon="@drawable/ic_speed"
             app:key="hold_speed"
+            app:singleLineTitle="false"
             app:title="Hold speed"
             app:useSimpleSummaryProvider="true" />
         <ListPreference
@@ -218,6 +251,7 @@
             app:entryValues="@array/default_speed_values"
             app:icon="@drawable/ic_speed"
             app:key="default_speed"
+            app:singleLineTitle="false"
             app:title="Default video speed"
             app:useSimpleSummaryProvider="true" />
         <ListPreference
@@ -226,6 +260,7 @@
             app:entryValues="@array/parallel_names"
             app:icon="@drawable/ic_download"
             app:key="max_parallel"
+            app:singleLineTitle="false"
             app:title="Simultaneous downloads"
             app:useSimpleSummaryProvider="true" />
         <ListPreference
@@ -234,11 +269,13 @@
             app:entryValues="@array/connections_values"
             app:icon="@drawable/ic_dns"
             app:key="connections"
+            app:singleLineTitle="false"
             app:summary="Accelerated downloads: each file is split into parts fetched in parallel (like IDM). More is faster, but some servers limit it. Current: %s"
             app:title="Connections per download" />
         <Preference
             app:icon="@drawable/ic_folder"
             app:key="download_location"
+            app:singleLineTitle="false"
             app:selectable="false"
             app:summary="Movies, Music and Pictures → “PJ Browser” folders; other files in Downloads → “PJ Browser”"
             app:title="Download location" />
@@ -249,6 +286,7 @@
             app:defaultValue="true"
             app:icon="@drawable/ic_search"
             app:key="search_suggest"
+            app:singleLineTitle="false"
             app:summary="Show search suggestions while typing (typed text is sent to your search engine; never in private tabs)"
             app:title="Search suggestions" />
     </PreferenceCategory>
@@ -258,6 +296,7 @@
             app:defaultValue="true"
             app:icon="@drawable/ic_tabs"
             app:key="restore_session"
+            app:singleLineTitle="false"
             app:summary="Reopen all tabs (with their history) and the active tab the way you left them"
             app:title="Continue where I left off" />
     </PreferenceCategory>
@@ -267,17 +306,20 @@
             app:defaultValue="true"
             app:icon="@drawable/ic_key"
             app:key="save_passwords"
+            app:singleLineTitle="false"
             app:summary="Offer to save and update logins. Stored encrypted on this phone only."
             app:title="Save passwords" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_lock"
             app:key="auth_fill"
+            app:singleLineTitle="false"
             app:summary="Ask for fingerprint / face / screen lock before filling or showing a password"
             app:title="Require unlock" />
         <Preference
             app:icon="@drawable/ic_key"
             app:key="open_passwords"
+            app:singleLineTitle="false"
             app:title="Saved passwords" />
     </PreferenceCategory>
 
@@ -286,6 +328,7 @@
             app:defaultValue="false"
             app:icon="@drawable/ic_dns"
             app:key="dns_enabled"
+            app:singleLineTitle="false"
             app:summary="Resolve websites through the DNS server below"
             app:title="Custom DNS" />
         <ListPreference
@@ -295,12 +338,14 @@
             app:entryValues="@array/dns_values"
             app:icon="@drawable/ic_dns"
             app:key="dns_server"
+            app:singleLineTitle="false"
             app:title="DNS provider"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:dependency="dns_enabled"
             app:icon="@drawable/ic_edit"
             app:key="dns_custom"
+            app:singleLineTitle="false"
             app:summary="For “Custom…”: a DNS server IP (e.g. 9.9.9.9) or a DNS-over-HTTPS JSON URL (https://…)"
             app:title="Custom DNS server"
             app:useSimpleSummaryProvider="false" />
@@ -308,6 +353,7 @@
             app:defaultValue="false"
             app:icon="@drawable/ic_globe"
             app:key="proxy_enabled"
+            app:singleLineTitle="false"
             app:summary="Send browser and download traffic through a proxy server (overrides custom DNS)"
             app:title="Proxy server" />
         <ListPreference
@@ -317,23 +363,27 @@
             app:entryValues="@array/proxy_type_values"
             app:icon="@drawable/ic_tune"
             app:key="proxy_type"
+            app:singleLineTitle="false"
             app:title="Proxy type"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:dependency="proxy_enabled"
             app:icon="@drawable/ic_dns"
             app:key="proxy_host"
+            app:singleLineTitle="false"
             app:title="Proxy host"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:dependency="proxy_enabled"
             app:icon="@drawable/ic_settings"
             app:key="proxy_port"
+            app:singleLineTitle="false"
             app:title="Proxy port"
             app:useSimpleSummaryProvider="true" />
         <Preference
             app:icon="@drawable/ic_lock"
             app:key="vpn_settings"
+            app:singleLineTitle="false"
             app:summary="Open Android's VPN screen to add or enable a VPN (PPTP is only available on Android 11 and older)"
             app:title="VPN" />
     </PreferenceCategory>
@@ -342,22 +392,26 @@
         <Preference
             app:icon="@drawable/ic_info"
             app:key="version"
+            app:singleLineTitle="false"
             app:selectable="false"
             app:title="PJ Browser" />
         <Preference
             app:icon="@drawable/ic_person"
             app:key="owner"
+            app:singleLineTitle="false"
             app:selectable="false"
             app:summary="Prasanjit Debnath (PJ)"
             app:title="Owner" />
         <Preference
             app:icon="@drawable/ic_globe"
             app:key="owner_fb"
+            app:singleLineTitle="false"
             app:summary="https://www.facebook.com/share/1DYyXnhiNJ/"
             app:title="Facebook" />
         <Preference
             app:icon="@drawable/ic_refresh"
             app:key="reset_settings"
+            app:singleLineTitle="false"
             app:summary="Restore every option to its default"
             app:title="Reset all settings" />
     </PreferenceCategory>
