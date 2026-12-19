@@ -253,8 +253,21 @@ object Scripts {
       };
       // back / forward restores the page from the browser's memory: its video must not stay hidden
       window.addEventListener('pageshow',function(e){ if(e.persisted&&emb.hidden) apply(false); });
+      // thumbnail / hover previews (short looping or muted auto-playing clips, clips inside a link) are not "the video of the page"
+      var isPreview=function(v){
+        try{
+          var d=v.duration, r=v.getBoundingClientRect();
+          if(v.loop) return true;
+          if(v.muted&&(v.autoplay||v.hasAttribute('autoplay'))&&!v.controls) return true;
+          if(isFinite(d)&&d>0&&d<8) return true;
+          if(v.closest&&v.closest('a[href]')) return true;
+          if(r.width<220||r.height<124) return true;
+        }catch(e){}
+        return false;
+      };
       var report=function(v,moving){
         if(!v||v.videoWidth<2) return;
+        if(!emb.hidden&&isPreview(v)) return;
         var r=v.getBoundingClientRect(); if(r.width<180||r.height<100) return;
         emb.v=v;
         up2({o:{x:r.left,y:r.top,w:r.width,h:r.height,vw:innerWidth,vh:innerHeight},
@@ -278,7 +291,7 @@ object Scripts {
         for(var i=0;i<m.length;i++){
           var v=m[i]; if(v.videoWidth<2) continue;
           var r=v.getBoundingClientRect(), a=r.width*r.height;
-          if(r.width>=180&&r.height>=100&&a>ba){ best=v; ba=a; }
+          if(r.width>=180&&r.height>=100&&a>ba&&!isPreview(v)){ best=v; ba=a; }
         }
         if(best){ emb.cur=best; report(best,false); }
       },1500);
@@ -524,26 +537,26 @@ object Scripts {
         try{ e.click(); }catch(ex){}
       };
       // viewport point -> top frame -> native app, which sends a real (trusted) screen tap
-      var up=function(cx,cy){
+      var up=function(cx,cy,strong){
         if(window.top===window){
           var vv=window.visualViewport, ox=vv?vv.offsetLeft:0, oy=vv?vv.offsetTop:0, vw=vv?vv.width:innerWidth, vh=vv?vv.height:innerHeight;
-          if(window.PJMedia&&vw>0&&vh>0) PJMedia.postMessage(JSON.stringify({t:'tap',fx:(cx-ox)/vw,fy:(cy-oy)/vh}));
+          if(window.PJMedia&&vw>0&&vh>0) PJMedia.postMessage(JSON.stringify({t:'tap',fx:(cx-ox)/vw,fy:(cy-oy)/vh,s:strong?1:0}));
         } else {
-          try{ window.parent.postMessage({__pjTap:1,fx:cx/innerWidth,fy:cy/innerHeight},'*'); }catch(ex){}
+          try{ window.parent.postMessage({__pjTap:1,fx:cx/innerWidth,fy:cy/innerHeight,s:strong?1:0},'*'); }catch(ex){}
         }
       };
       window.addEventListener('message',function(ev){
         var d=ev.data; if(!d||typeof d!=='object'||d.__pjTap!==1) return;
         var fs=document.getElementsByTagName('iframe');
         for(var i=0;i<fs.length;i++){ if(fs[i].contentWindow===ev.source){
-          var r=fs[i].getBoundingClientRect(); up(r.left+d.fx*r.width, r.top+d.fy*r.height); break; } }
+          var r=fs[i].getBoundingClientRect(); up(r.left+d.fx*r.width, r.top+d.fy*r.height, d.s===1); break; } }
       });
-      var nativeTap=function(e){
+      var nativeTap=function(e,strong){
         var r=e.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2;
         var rt=(e.getRootNode&&e.getRootNode().elementFromPoint)?e.getRootNode():document;
         var hit=rt.elementFromPoint(cx,cy);
         if(!hit||!(hit===e||e.contains(hit)||hit.contains(e))) return;   // never tap something else
-        up(cx,cy);
+        up(cx,cy,strong);
       };
       var tick=function(){
         tickN++;
@@ -590,7 +603,8 @@ object Scripts {
         var e=list[0].el;
         press(e);
         // still on screen after a few tries -> the site ignores fake clicks, so send a real tap
-        if(tries>=3 && now-lastNative>1200){ lastNative=now; nativeTap(e); }
+        // (an exact ad-player skip selector is trusted on every site, a text / icon match only on sites with their own rule)
+        if(tries>=2 && now-lastNative>1200){ lastNative=now; nativeTap(e, !!(map.get(e)&&map.get(e).w&&map.get(e).w.css)); }
       };
       // YouTube ad master plan (the ad stays visible, nothing is hidden):
       //  1 mute  2 play as fast as the downloaded data allows  3 click "Skip" the moment it appears  4 no Skip button -> it just finishes quickly

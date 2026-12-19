@@ -511,7 +511,7 @@ class MainActivity : AppCompatActivity() {
                     val k = d.optString("key")
                     when (d.optString("t")) {
                         // auto-skip fallback: real screen tap on the "Skip" button (only trusted sites, main frame only)
-                        "tap" -> if (isMainFrame && Prefs.autoSkip) nativeTap(tab, d.optDouble("fx", -1.0), d.optDouble("fy", -1.0))
+                        "tap" -> if (isMainFrame && Prefs.autoSkip) nativeTap(tab, d.optDouble("fx", -1.0), d.optDouble("fy", -1.0), d.optInt("s", 0) == 1)
                         "vrect" -> if (isMainFrame) onVideoRect(tab, d)
                         "vinfo" -> {
                             val w = d.optInt("w", 0)
@@ -1699,6 +1699,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var pjChip: View? = null
+    private var pjPlayBtn: View? = null
+    private var pjFloatBtn: View? = null
     private var chipTab: Tab? = null
     private val hideChip = Runnable { pjChip?.let { if (it.visibility == View.VISIBLE) Anim.fadeOut(it, 160) } }
 
@@ -1722,16 +1724,17 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
         }
-        box.addView(roundButton(R.drawable.ic_play, 54, 0xF01E6FE8.toInt()) {
+        // both buttons always exist; Browser Settings decides which one is shown (takes effect at once, no restart)
+        pjPlayBtn = roundButton(R.drawable.ic_play, 54, 0xF01E6FE8.toInt()) {
             handler.removeCallbacks(hideChip); box.visibility = View.GONE
             current?.let { openVideoInPjPlayer(it, false) }
-        })
-        if (Prefs.pjFloatButton) {
-            box.addView(roundButton(R.drawable.ic_pip, 42, 0xE6222B3F.toInt()) {
-                handler.removeCallbacks(hideChip); box.visibility = View.GONE
-                current?.let { openVideoInPjPlayer(it, true) }
-            })
         }
+        pjFloatBtn = roundButton(R.drawable.ic_pip, 42, 0xE6222B3F.toInt()) {
+            handler.removeCallbacks(hideChip); box.visibility = View.GONE
+            current?.let { openVideoInPjPlayer(it, true) }
+        }
+        box.addView(pjPlayBtn)
+        box.addView(pjFloatBtn)
         root.addView(
             box, 1,
             android.widget.FrameLayout.LayoutParams(
@@ -1750,7 +1753,9 @@ class MainActivity : AppCompatActivity() {
     private fun updatePlayChip(tab: Tab) {
         val chip = pjChip ?: return
         val host = hostOf(tab.url)
-        val n = if (Prefs.pjPlayButton && customView == null && tabSwitcher.visibility != View.VISIBLE &&
+        pjPlayBtn?.visibility = if (Prefs.pjPlayButton) View.VISIBLE else View.GONE
+        pjFloatBtn?.visibility = if (Prefs.pjFloatButton) View.VISIBLE else View.GONE
+        val n = if ((Prefs.pjPlayButton || Prefs.pjFloatButton) && customView == null && tabSwitcher.visibility != View.VISIBLE &&
             noPjPlayerHosts.none { host == it || host.endsWith(".$it") }
         ) playableCount(tab) else 0
         if (chipTab !== tab) {
@@ -1899,10 +1904,10 @@ class MainActivity : AppCompatActivity() {
      * Sends a real touch (trusted by the website) to the visible page at a fractional position.
      * Used when a site ignores the script's synthetic click on its ad "Skip" button.
      */
-    private fun nativeTap(tab: Tab, fx: Double, fy: Double) {
+    private fun nativeTap(tab: Tab, fx: Double, fy: Double, strong: Boolean = false) {
         if (tab !== current || !hasWindowFocus() || fx !in 0.0..1.0 || fy !in 0.0..1.0) return
         val host = Uri.parse(tab.url).host?.lowercase() ?: return
-        if (!SkipRules.allowsNativeTap(host)) return          // never on arbitrary sites
+        if (!strong && !SkipRules.allowsNativeTap(host)) return   // arbitrary sites: only for exact ad-player skip buttons (strong match)
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastTap < 1000) return
         lastTap = now

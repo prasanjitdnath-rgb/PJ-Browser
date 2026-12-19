@@ -69,7 +69,7 @@ object Prefs {
     val usePjPlayer: Boolean get() = bool("use_pj_player", false)   // web full-screen -> PJ Player (off unless the user turns it on)
     val continueWebPos: Boolean get() = bool("pj_continue_web", false) // open PJ Player at the web page's position instead of 0:00
     val pjPlayButton: Boolean get() = bool("pj_play_btn", true)        // floating play button
-    val pjFloatButton: Boolean get() = bool("pj_float_btn", true)      // floating-video (mini player) button
+    val pjFloatButton: Boolean get() = bool("pj_float_btn", false)      // floating-video (mini player) button
 
     // ad blocker: off / light (partly off) / strong; old on-off switch is migrated
     val adBlockMode: String get() {

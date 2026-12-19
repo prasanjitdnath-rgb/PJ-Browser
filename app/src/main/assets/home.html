@@ -27,7 +27,9 @@
   #news h2{font-size:17px;margin:0 0 6px 2px;font-weight:700;letter-spacing:.2px}
   .nrow{display:flex;gap:14px;padding:14px 0;border-top:1px solid rgba(255,255,255,.22);color:#fff;text-decoration:none}
   .nrow:first-of-type{border-top:0}
-  .nimg{flex:0 0 118px;height:82px;border-radius:8px;background:rgba(255,255,255,.14) center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-size:26px;opacity:.9}
+  .nimg{flex:0 0 118px;height:82px;border-radius:8px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;font-size:26px;overflow:hidden}
+  .nimg img{width:100%;height:100%;object-fit:cover;display:block}
+  #nbtn{display:none;margin:14px auto 4px;padding:10px 26px;border:1px solid rgba(255,255,255,.5);border-radius:22px;background:rgba(255,255,255,.12);color:#fff;font-size:15px}
   .ntxt{flex:1;min-width:0}
   .ntit{font-size:16px;line-height:1.28;font-weight:500;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
   .nmeta{font-size:12px;opacity:.7;margin-top:6px}
@@ -85,16 +87,19 @@
     <h2>__NEWS_TITLE__</h2>
     <div id="nlist"><div class="nsk"></div><div class="nsk"></div><div class="nsk"></div></div>
     <div id="nmsg"></div>
+    <button id="nbtn" type="button">More news</button>
     <div id="nend" style="height:2px"></div>
   </section>
   <script>
   (function(){
-    var AD=__NEWS_AD__, offset=0, busy=false, done=false, count=0, first=true;
-    var list=document.getElementById('nlist'), msg=document.getElementById('nmsg');
+    var AUTO=__NEWS_AUTO__, AD=__NEWS_AD__, offset=0, busy=false, done=false, count=0, first=true;
+    var list=document.getElementById('nlist'), msg=document.getElementById('nmsg'), btn=document.getElementById('nbtn');
+    btn.onclick=function(){ more(); };
     function esc(t){var d=document.createElement('div');d.textContent=t;return d.innerHTML;}
     function more(){
       if(busy||done) return; busy=true;
       msg.textContent=first?'':'Loading more...';
+      btn.style.display='none';
       location.href='pj://news?offset='+offset+'&t='+Date.now();
     }
     window.__pjNews=function(d){
@@ -104,7 +109,7 @@
       if(d.error&&d.offset===0){ msg.innerHTML='News could not be loaded. <a href="#" onclick="location.reload();return false">Try again</a>'; done=true; return; }
       d.items.forEach(function(n){
         var a=document.createElement('a'); a.className='nrow'; a.href=n.u;
-        a.innerHTML='<div class="nimg"'+(n.i?' style="background-image:url('+n.i.replace(/[\'"()]/g,'')+')"':'')+'>'+(n.i?'':'\uD83D\uDCF0')+'</div>'
+        a.innerHTML='<div class="nimg">'+(n.i?'<img referrerpolicy="no-referrer" loading="lazy" alt="" src="'+n.i.replace(/"/g,'&quot;')+'" onerror="this.parentNode.textContent=\'\\uD83D\\uDCF0\'">':'\uD83D\uDCF0')+'</div>'
           +'<div class="ntxt"><div class="ntit">'+esc(n.t)+'</div><div class="nmeta">'+esc(n.s)+(n.s&&n.a?' \u2022 ':'')+esc(n.a)+'</div></div>';
         list.appendChild(a); count++;
         if(AD&&count%10===0){
@@ -115,10 +120,13 @@
       });
       offset=d.offset+d.items.length; done=d.done||d.items.length===0;
       if(done&&count>0) msg.textContent='You are up to date';
+      else if(!AUTO&&!done) btn.style.display='block';
     };
-    try{
-      new IntersectionObserver(function(es){ if(es[0].isIntersecting) more(); },{rootMargin:'600px'}).observe(document.getElementById('nend'));
-    }catch(e){ window.addEventListener('scroll',function(){ if(innerHeight+scrollY>document.body.scrollHeight-800) more(); }); }
+    if(AUTO){
+      try{
+        new IntersectionObserver(function(es){ if(es[0].isIntersecting) more(); },{rootMargin:'600px'}).observe(document.getElementById('nend'));
+      }catch(e){ window.addEventListener('scroll',function(){ if(innerHeight+scrollY>document.body.scrollHeight-800) more(); }); }
+    }
     more();
   })();
   </script>

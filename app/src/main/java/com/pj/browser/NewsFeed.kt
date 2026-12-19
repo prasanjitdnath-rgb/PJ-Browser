@@ -12,7 +12,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-class NewsItem(val title: String, val url: String, val source: String, val image: String, val timeMs: Long)
+class NewsItem(val title: String, val url: String, val source: String, var image: String, val timeMs: Long)
 
 /**
  * "Latest news" on the start page: the country and the kind of news come from Browser Settings.
@@ -50,9 +50,10 @@ object NewsFeed {
     fun country() = Prefs.str("news_country", "IN").takeIf { countries.containsKey(it) } ?: "IN"
     fun type() = Prefs.str("news_type", "top").takeIf { types.containsKey(it) } ?: "top"
     fun adCode() = Prefs.str("news_ad_code", "").trim()
+    fun autoLoad() = Prefs.bool("news_autoload", true)
 
     /** changes when the user changes any news setting (the start page then reloads) */
-    fun signature() = "${enabled()}|${country()}|${type()}|${adCode().hashCode()}"
+    fun signature() = "${enabled()}|${country()}|${type()}|${adCode().hashCode()}|${autoLoad()}"
 
     fun title(): String = "Latest news - " + countries[country()] + " - " + types[type()]!!.first
 
@@ -77,10 +78,56 @@ object NewsFeed {
 
     fun prefetch() { if (enabled()) Bg.io.execute { try { load() } catch (_: Throwable) {} } }
 
+    // ---------------------------------------------------------------- thumbnails: the article's own preview picture (og:image)
+
+    private val imgCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val imgPool = java.util.concurrent.Executors.newFixedThreadPool(6)
+    private val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
+
+    private val imgClient by lazy {
+        Http.base.newBuilder().dns(DnsManager.okDns).followRedirects(true)
+            .connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
+    }
+
+    private val ogRe1 = Regex("<meta[^>]+(?:property|name)=[\"'](?:og:image(?::secure_url)?|twitter:image(?::src)?)[\"'][^>]*content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val ogRe2 = Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]*(?:property|name)=[\"'](?:og:image(?::secure_url)?|twitter:image(?::src)?)[\"']", RegexOption.IGNORE_CASE)
+
+    /** The preview picture of an article ("" if it has none): only the first 200 KB of the page are read. */
+    private fun ogImage(pageUrl: String): String {
+        imgCache[pageUrl]?.let { return it }
+        var found = ""
+        try {
+            if (!pageUrl.contains("news.google.com")) {
+                val req = Request.Builder().url(pageUrl).header("User-Agent", UA).header("Accept", "text/html").build()
+                imgClient.newCall(req).execute().use { r ->
+                    if (r.isSuccessful) {
+                        val html = r.peekBody(200_000).string()
+                        val raw = (ogRe1.find(html) ?: ogRe2.find(html))?.groupValues?.get(1)?.replace("&amp;", "&") ?: ""
+                        if (raw.isNotBlank()) {
+                            found = try { java.net.URL(java.net.URL(r.request.url.toString()), raw).toString() } catch (_: Exception) { raw }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        if (imgCache.size > 300) imgCache.clear()
+        imgCache[pageUrl] = found
+        return found
+    }
+
+    /** Fills the missing thumbnails of these headlines (parallel, at most ~6 seconds in total). */
+    private fun addImages(items: List<NewsItem>) {
+        val todo = items.filter { it.image.isBlank() }
+        if (todo.isEmpty()) return
+        val tasks = todo.map { n -> java.util.concurrent.Callable { n.image = ogImage(n.url) } }
+        try { imgPool.invokeAll(tasks, 6, TimeUnit.SECONDS) } catch (_: Exception) {}
+    }
+
     /** One page for the start page: {"offset":0,"items":[...],"done":false} */
     fun pageJson(offset: Int): String {
         val all = load()
         val to = minOf(all.size, offset + PAGE)
+        if (offset < to) addImages(all.subList(offset, to))
         val arr = JSONArray()
         for (i in offset until to) {
             val n = all[i]

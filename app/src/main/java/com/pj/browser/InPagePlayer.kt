@@ -218,7 +218,17 @@ class InPagePlayer(
             .setLoadControl(lc)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
-            .build().also { it.addListener(playerListener) }
+            .build().also { p ->
+                p.addListener(playerListener)
+                // never drop the resolution on its own: always the best picture the video has, until the user picks a lower one
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setForceHighestSupportedBitrate(true)
+                    .setExceedVideoConstraintsIfNecessary(true)
+                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                    .setMaxVideoBitrate(Int.MAX_VALUE)
+                    .clearViewportSizeConstraints()
+                    .build()
+            }
     }
 
     private fun toggleBoost() {
@@ -669,6 +679,7 @@ class InPagePlayer(
         pm.menu.add(0, 4, 4, "Playback speed")
         pm.menu.add(0, 5, 5, "Copy video link")
         pm.menu.add(0, 6, 6, "Open in full player")
+        pm.menu.add(0, 7, 7, "Close PJ Player (use the site's player)")
         pm.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> showQualityMenu(v)
@@ -680,6 +691,7 @@ class InPagePlayer(
                     bubble("Link copied")
                 }
                 6 -> { val pos = player?.currentPosition ?: 0L; exitFullQuiet(); onFullscreen(pos) }
+                7 -> close(true)
             }
             true
         }
@@ -716,7 +728,7 @@ class InPagePlayer(
         val actions = HashMap<Int, () -> Unit>()
         var id = 0
         fun add(title: String, a: () -> Unit) { id++; pm.menu.add(0, id, id, title); actions[id] = a }
-        add((if (!manualQuality) "\u2713 " else "") + "Auto" + (player?.videoFormat?.height?.takeIf { it > 0 && !manualQuality }?.let { " (${it}p)" } ?: "")) { setQuality(null) }
+        add((if (!manualQuality) "\u2713 " else "") + "Highest (auto)" + (player?.videoFormat?.height?.takeIf { it > 0 && !manualQuality }?.let { " (${it}p)" } ?: "")) { setQuality(null) }
         for ((h, list) in byHeight) {
             val best = list.maxByOrNull { it.bitrate } ?: continue
             add((if (manualQuality && selectedH == h) "\u2713 " else "") + qLabel(h)) { setQuality(best) }
@@ -731,7 +743,7 @@ class InPagePlayer(
         if (o == null) { manualQuality = false; selectedH = 0; b.clearOverridesOfType(C.TRACK_TYPE_VIDEO) }
         else { manualQuality = true; selectedH = o.height; b.setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, listOf(o.idx))) }
         p.trackSelectionParameters = b.build()
-        bubble(if (o == null) "Quality: Auto" else "Quality: ${qLabel(o.height)}")
+        bubble(if (o == null) "Quality: highest" else "Quality: ${qLabel(o.height)}")
     }
 
     private fun updateQualityChip() { /* the quality is shown in the ... menu */ }
@@ -833,6 +845,7 @@ class InPagePlayer(
     fun enterFull() {
         if (released || isFull) return
         if (mini) setMini(false)
+        if (docked) setDocked(false)
         savedLp = FrameLayout.LayoutParams(frame.layoutParams as FrameLayout.LayoutParams)
         savedRect = lastRect
         isFull = true
@@ -891,9 +904,12 @@ class InPagePlayer(
         if (mini) {
             // the page scrolled back to the video: the mini window goes home on its own (unless the user asked for it)
             if (!userMini && visible >= 0.6f) setMini(false) else return
+        } else if (docked) {
+            // pinned at the top while the page scrolls under it (like a frozen header row); back in place when the page returns to the video
+            if (visible >= 0.6f) setDocked(false) else { dockLayout(x, w, h, clipTop); return }
         } else if (visible < 0.6f && autoMiniAllowed && Prefs.inPageMini) {
-            // scrolled away: keep watching in a floating window instead of only hearing the sound
-            setMini(true)
+            setDocked(true)
+            dockLayout(x, w, h, clipTop)
             return
         }
         if (visible >= 0.6f) autoMiniAllowed = true
@@ -904,10 +920,32 @@ class InPagePlayer(
         frame.visibility = if (visible >= 0.6f) View.VISIBLE else View.INVISIBLE
     }
 
+    /** true while the video is pinned at the top of the page area because the page was scrolled away from it */
+    private var docked = false
+
+    private fun setDocked(on: Boolean) {
+        if (released || docked == on) return
+        docked = on
+        frame.elevation = if (on) px(8).toFloat() else 0f
+        if (on) frame.visibility = View.VISIBLE
+    }
+
+    private fun dockLayout(x: Float, w: Float, h: Float, clipTop: Float) {
+        val lp = frame.layoutParams as FrameLayout.LayoutParams
+        val dw = minOf(w.toInt(), root.width)
+        lp.width = dw
+        lp.height = minOf(h.toInt(), (root.height * 0.36f).toInt()).coerceAtLeast(px(120))
+        lp.leftMargin = x.toInt().coerceIn(0, maxOf(0, root.width - dw))
+        lp.topMargin = clipTop.toInt()
+        frame.layoutParams = lp
+        frame.visibility = View.VISIBLE
+    }
+
     private fun setMini(on: Boolean) {
         if (released || mini == on) return
         mini = on
         if (on) {
+            docked = false
             val lp = frame.layoutParams as FrameLayout.LayoutParams
             val vs = player?.videoSize
             val ratio = if (vs != null && vs.width > 0 && vs.height > 0) (vs.width.toFloat() / vs.height).coerceIn(0.5f, 2.4f) else 16f / 9f
@@ -940,7 +978,7 @@ class InPagePlayer(
     }
 
     fun hideForMove() {
-        if (!released && !mini && !isFull) frame.visibility = View.INVISIBLE
+        if (!released && !mini && !isFull && !docked) frame.visibility = View.INVISIBLE
     }
 
     fun position(): Long = player?.currentPosition ?: 0L

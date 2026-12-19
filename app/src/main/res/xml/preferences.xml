@@ -96,6 +96,14 @@
             app:singleLineTitle="false"
             app:summary="Show the latest headlines under the shortcuts (10 at a time, more while you scroll)"
             app:title="Show news" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:dependency="news_enabled"
+            app:icon="@drawable/ic_refresh"
+            app:key="news_autoload"
+            app:singleLineTitle="false"
+            app:summary="Load the next 10 headlines by itself while you scroll. Off: a &quot;More news&quot; button is shown instead"
+            app:title="Auto-load more news" />
         <ListPreference
             app:defaultValue="IN"
             app:dependency="news_enabled"
@@ -209,8 +217,8 @@
             app:icon="@drawable/ic_pip"
             app:key="in_page_mini"
             app:singleLineTitle="false"
-            app:summary="When you scroll away from the video, it keeps playing in a small floating window with a play / pause button"
-            app:title="Floating mini window for in-page player" />
+            app:summary="When you scroll away from the video, it stays pinned at the top of the page (like a frozen header row) and keeps playing while the page scrolls under it"
+            app:title="Pin in-page video at the top while scrolling" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:icon="@drawable/ic_play"

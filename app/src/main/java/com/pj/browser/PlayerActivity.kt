@@ -261,6 +261,14 @@ class PlayerActivity : AppCompatActivity() {
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        // never drop the resolution on its own: always the best picture the video has, until the user picks a lower one
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setForceHighestSupportedBitrate(true)
+            .setExceedVideoConstraintsIfNecessary(true)
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            .setMaxVideoBitrate(Int.MAX_VALUE)
+            .clearViewportSizeConstraints()
+            .build()
         player = p
         playerView.player = p
         playerView.useController = false
@@ -548,7 +556,7 @@ class PlayerActivity : AppCompatActivity() {
         var id = 0
         fun add(title: String, act: () -> Unit) { id++; pm.menu.add(0, id, id, title); actions[id] = act }
         val tick = "\u2713 "
-        add((if (!manualQuality && renderHeight == null) tick else "") + "Auto (best for your connection)") { setQuality(null) }
+        add((if (!manualQuality && renderHeight == null) tick else "") + "Highest (auto) - never drops the resolution") { setQuality(null) }
         for ((h, list) in byHeight) {
             val best = list.maxByOrNull { it.bitrate } ?: continue
             add((if (manualQuality && selectedH == h && renderHeight == null) tick else "") + qLabel(h)) { setQuality(best) }

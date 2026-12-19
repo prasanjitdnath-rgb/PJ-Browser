@@ -25,6 +25,16 @@ object SkipRules {
         SkipRule("*", "Skip ad", "", "skip-ad,skipad,skip_ad")
     )
 
+    /** Always active (not editable): the skip buttons of the common video-ad players (Google IMA, JW Player, Video.js, ...). */
+    private val builtin = listOf(
+        SkipRule(
+            "*", "Skip ad",
+            ".videoAdUiSkipButton, .ima-skip-button, .jw-skip, .vjs-skip-button, .adSkip, .ad-skip-button, .skip-ad-button, " +
+                "[class*='skip-ad'], [class*='skipAd'], [class*='SkipAd'], [id*='skip-ad'], [id*='skipAd'], [aria-label='Skip ad'], [aria-label='Skip Ads']",
+            "skip-ad,skipad,skip_ad"
+        )
+    )
+
     fun list(): List<SkipRule> {
         val raw = Prefs.raw.getString(KEY, null) ?: return defaults
         return try {
@@ -57,7 +67,7 @@ object SkipRules {
     /** JSON handed to the page script: [{site,text,sel,on}, ...] */
     fun toJson(): String {
         val arr = JSONArray()
-        list().forEach { arr.put(JSONObject().put("site", it.site).put("text", it.text).put("sel", it.selector).put("img", it.image).put("on", it.enabled)) }
+        (list() + builtin).forEach { arr.put(JSONObject().put("site", it.site).put("text", it.text).put("sel", it.selector).put("img", it.image).put("on", it.enabled)) }
         return arr.toString()
     }
 }

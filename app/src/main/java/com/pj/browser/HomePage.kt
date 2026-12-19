@@ -46,6 +46,7 @@ object HomePage {
         var html = template.replace(Regex("<!--TILES-->[\\s\\S]*?<!--/TILES-->"), Regex.escapeReplacement(sb.toString()))
         html = if (NewsFeed.enabled()) {
             html.replace("__NEWS_TITLE__", TextUtils.htmlEncode(NewsFeed.title()))
+                .replace("__NEWS_AUTO__", NewsFeed.autoLoad().toString())
                 .replace("__NEWS_AD__", org.json.JSONObject.quote(NewsFeed.adCode()).replace("</", "<\\/"))
         } else html.replace(Regex("<!--NEWS-->[\\s\\S]*?<!--/NEWS-->"), "")
         return html
