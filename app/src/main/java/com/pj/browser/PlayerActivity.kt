@@ -264,7 +264,6 @@ class PlayerActivity : AppCompatActivity() {
         // never drop the resolution on its own: always the best picture the video has, until the user picks a lower one
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setForceHighestSupportedBitrate(true)
-            .setExceedVideoConstraintsIfNecessary(true)
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
             .setMaxVideoBitrate(Int.MAX_VALUE)
             .clearViewportSizeConstraints()
