@@ -19,7 +19,7 @@ object PlayerCache {
             cache?.let { return it }
             return try {
                 val dir = File(ctx.applicationContext.cacheDir, "pjplayer")
-                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(300L * 1024 * 1024), StandaloneDatabaseProvider(ctx.applicationContext)).also { cache = it }
+                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(200L * 1024 * 1024), StandaloneDatabaseProvider(ctx.applicationContext)).also { cache = it }
             } catch (_: Throwable) {
                 null // a second process / locked folder: just play without the cache
             }

@@ -24,6 +24,8 @@ object SessionStore {
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "session").apply { mkdirs() }
 
+    private val lastThumbs = HashMap<Int, Int>()   // identity of the last written picture per tab slot (no picture is kept alive)
+
     private class Item(val url: String, val title: String, val desktop: Boolean, val state: ByteArray?, val thumb: Bitmap?)
 
     /** Call on the main thread (WebView state must be read there); the files are written in the background. */
@@ -55,7 +57,10 @@ object SessionStore {
                     val tName = "thumb_$i.jpg"
                     if (it.state != null) { File(d, sName).writeBytes(it.state); keep.add(sName) }
                     it.thumb?.let { bm ->
-                        try { File(d, tName).outputStream().use { o -> bm.compress(Bitmap.CompressFormat.JPEG, 55, o) }; keep.add(tName) } catch (_: Throwable) {}
+                        // the picture is only compressed again when it really is a new one
+                        val f = File(d, tName)
+                        if (lastThumbs[i] == System.identityHashCode(bm) && f.exists()) keep.add(tName)
+                        else try { f.outputStream().use { o -> bm.compress(Bitmap.CompressFormat.JPEG, 55, o) }; keep.add(tName); lastThumbs[i] = System.identityHashCode(bm) } catch (_: Throwable) {}
                     }
                     arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.desktop)
                         .put("s", if (it.state != null) sName else "").put("i", if (keep.contains(tName)) tName else ""))

@@ -156,11 +156,22 @@ class InPagePlayer(
     private val hideFx = Runnable { fx.visibility = View.GONE }
     private val clockFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
+    private var saveTick = 0
+
+    /** Remember playback position: written every ~5 s while playing, so nothing is lost when the app is closed or killed. */
+    private fun saveProgress() {
+        val p = player ?: return
+        if (!Prefs.resume || tab.incognito) return
+        val dur = p.duration
+        if (dur > 60_000) ResumeStore.set(url, p.currentPosition, dur, tab.title)
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             if (released) return
             val p = player
             if (p != null) {
+                if (p.isPlaying && ++saveTick % 10 == 0) saveProgress()
                 val dur = durationMs()
                 if (!dragging && controls.visibility == View.VISIBLE) {
                     tCur.text = fmtTime(p.currentPosition)
@@ -264,7 +275,11 @@ class InPagePlayer(
             if (url.substringBefore('?').lowercase().endsWith(".m3u8") || url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
         val p = buildPlayer(false)
-        if (startMs > 3000) p.setMediaItem(mediaItem, startMs) else p.setMediaItem(mediaItem)
+        // 1. where the site's own player was (when told to), 2. where the user stopped last time (Remember playback position)
+        val saved = if (startMs <= 3000 && Prefs.resume && !tab.incognito) ResumeStore.get(url) else null
+        val begin = if (startMs > 3000) startMs else (saved ?: 0L)
+        if (begin > 5000) p.setMediaItem(mediaItem, begin) else p.setMediaItem(mediaItem)
+        if (saved != null && saved > 5000 && startMs <= 3000) frame.post { bubble("Continuing from ${fmtTime(saved)}", 2600) }
         p.prepare()
         p.playWhenReady = autoPlay
         p.playbackParameters = PlaybackParameters(speed)
@@ -984,6 +999,7 @@ class InPagePlayer(
 
     /** The app went to the background / the screen turned off: stop the picture (sound only continues with Background play). */
     fun onHostPause() {
+        saveProgress()
         if (!Prefs.bgPlay) player?.pause()
     }
 
@@ -996,7 +1012,7 @@ class InPagePlayer(
         try {
             player?.let { p ->
                 val dur = p.duration
-                if (Prefs.resume && dur > 60_000) ResumeStore.set(url, p.currentPosition, dur, tab.title)
+                if (Prefs.resume && !tab.incognito && dur > 60_000) ResumeStore.set(url, p.currentPosition, dur, tab.title)
             }
         } catch (_: Exception) {}
         try { frame.removeCallbacks(tick); frame.removeCallbacks(hideControls); fx.removeCallbacks(hideFx); view.player = null; player?.release() } catch (_: Exception) {}

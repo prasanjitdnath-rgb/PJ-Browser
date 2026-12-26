@@ -283,6 +283,12 @@ object Scripts {
         var t=e.target; if(!t||t.tagName!=='VIDEO'||emb.hidden) return;
         emb.cur=t; report(t,false);
       },true);
+      var lastWp=0;
+      document.addEventListener('timeupdate',function(e){
+        var v=e.target; if(!v||v.tagName!=='VIDEO'||v.paused||!(v.currentTime>0)) return;
+        var n=Date.now(); if(n-lastWp<2500) return; lastWp=n;
+        try{ if(window.PJMedia) PJMedia.postMessage(JSON.stringify({t:'wp',pos:v.currentTime})); }catch(x){}
+      },true);
       var tries=0;
       var look=setInterval(function(){
         if(++tries>45){ clearInterval(look); return; }
@@ -572,7 +578,7 @@ object Scripts {
           var w=nrm(r.text); if(w && wants.indexOf(w)<0) wants.push(w);
           if(r.img){ r.img.toLowerCase().split(/[,|]/).forEach(function(k){ k=k.trim(); if(k){ if(k==='skipicon') icon=true; else if(imgs.indexOf(k)<0) imgs.push(k); } }); }
         }
-        if(!wants.length&&!sels.length&&!imgs.length&&!icon) return;
+        if(!wants.length&&!sels.length&&!imgs.length&&!icon) return false;
         if(!ytHost&&tickN%20===1){
           shadows=[]; var all=document.querySelectorAll('*');
           for(var a=0;a<all.length&&shadows.length<60;a++){ if(all[a].shadowRoot) shadows.push(all[a].shadowRoot); }
@@ -596,16 +602,29 @@ object Scripts {
         });
         list.sort(function(a,b){ return b.sc-a.sc; });
         var now=Date.now();
-        if(!list.length){ if(now-lastSeen>2500) tries=0; return; }
+        if(!list.length){ if(now-lastSeen>2500) tries=0; return false; }
         lastSeen=now;
-        if(now-lastHit<800||tries>12) return;
+        if(now-lastHit<800||tries>12) return true;
         lastHit=now; tries++;
         var e=list[0].el;
         press(e);
         // still on screen after a few tries -> the site ignores fake clicks, so send a real tap
         // (an exact ad-player skip selector is trusted on every site, a text / icon match only on sites with their own rule)
         if(tries>=2 && now-lastNative>1200){ lastNative=now; nativeTap(e, !!(map.get(e)&&map.get(e).w&&map.get(e).w.css)); }
+        return true;
       };
+      // The scan walks the whole page, so it must not run all the time: not in a hidden tab, and less and less often while nothing
+      // skippable shows up (it speeds up again at once when a skip button is found or a video starts).
+      var idleTicks=0, lastGate=0;
+      var gate=function(force){
+        if(document.hidden) return;
+        var n=Date.now();
+        var gap=force?0:(idleTicks>40?2500:idleTicks>12?1200:450);
+        if(n-lastGate<gap) return;
+        lastGate=n;
+        if(tick()) idleTicks=0; else idleTicks++;
+      };
+      document.addEventListener('play',function(){ idleTicks=0; },true);
       // YouTube ad master plan (the ad stays visible, nothing is hidden):
       //  1 mute  2 play as fast as the downloaded data allows  3 click "Skip" the moment it appears  4 no Skip button -> it just finishes quickly
       //  5 give sound + speed back and make sure the video resumes
@@ -654,11 +673,11 @@ object Scripts {
         document.addEventListener(n,function(){
           try{
             if(window.__pjAdCheck) window.__pjAdCheck();
-            var t=Date.now(); if(t-(window.__pjLastTick||0)>400){ window.__pjLastTick=t; tick(); }
+            gate();
           }catch(ex){}
         },true);
       });
-      setInterval(function(){ try{ tick(); }catch(ex){} },500);
+      setInterval(function(){ try{ gate(); }catch(ex){} },450);
     }catch(e){}
   }
   function fmtT(s){s=Math.floor(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),c=s%60;return (h?h+':'+('0'+m).slice(-2):m)+':'+('0'+c).slice(-2);}

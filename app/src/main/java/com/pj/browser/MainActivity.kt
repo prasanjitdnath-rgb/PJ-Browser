@@ -489,18 +489,7 @@ class MainActivity : AppCompatActivity() {
         }
         applyTabSettings(tab)
 
-        wv.setDownloadListener { dlUrl, ua, cd, mime, _ ->
-            if (dlUrl.startsWith("blob:") || dlUrl.startsWith("data:")) {
-                Toast.makeText(this, "This download type isn't supported", Toast.LENGTH_SHORT).show()
-            } else {
-                val name = Naming.sanitize(URLUtil.guessFileName(dlUrl, cd, mime))
-                DownloadEngine.enqueue(
-                    dlUrl, name, Naming.kindFromMime(mime, name), tab.url, ua,
-                    CookieManager.getInstance().getCookie(dlUrl)
-                )
-                announceDownloads(1)
-            }
-        }
+        wv.setDownloadListener { dlUrl, ua, cd, mime, _ -> startWebDownload(tab, dlUrl, ua, cd, mime) }
         wv.setOnLongClickListener { onLongPress(tab) }
 
         // playback-position bridge (remember where videos / music stopped)
@@ -513,6 +502,10 @@ class MainActivity : AppCompatActivity() {
                         // auto-skip fallback: real screen tap on the "Skip" button (only trusted sites, main frame only)
                         "tap" -> if (isMainFrame && Prefs.autoSkip) nativeTap(tab, d.optDouble("fx", -1.0), d.optDouble("fy", -1.0), d.optInt("s", 0) == 1)
                         "vrect" -> if (isMainFrame) onVideoRect(tab, d)
+                        "wp" -> {
+                            tab.webPos = d.optDouble("pos", 0.0)
+                            tab.webPosAt = android.os.SystemClock.elapsedRealtime()
+                        }
                         "vinfo" -> {
                             val w = d.optInt("w", 0)
                             val h = d.optInt("h", 0)
@@ -529,6 +522,8 @@ class MainActivity : AppCompatActivity() {
                             ResumeStore.set(k, (d.optDouble("pos") * 1000).toLong(), (d.optDouble("dur") * 1000).toLong(), d.optString("title"))
                         }
                         "clear" -> if (Prefs.resume) ResumeStore.clear(k)
+                        "bchunk" -> WebDownloads.onChunk(this@MainActivity, d)
+                        "bfail" -> WebDownloads.onFail(this@MainActivity, d)
                     }
                 }
             } catch (_: Exception) {
@@ -572,9 +567,17 @@ class MainActivity : AppCompatActivity() {
                         if (u.host == "addshortcut") showShortcutDialog(null)
                         if (u.host == "news") {
                             val off = (u.getQueryParameter("offset") ?: "0").toIntOrNull() ?: 0
-                            Bg.io.execute {
+                            NewsFeed.run {
                                 val json = try { NewsFeed.pageJson(off) } catch (_: Throwable) { "{\"offset\":$off,\"items\":[],\"done\":true,\"error\":true}" }
                                 runOnUiThread { try { view.evaluateJavascript("window.__pjNews&&window.__pjNews($json)", null) } catch (_: Exception) {} }
+                            }
+                        }
+                        if (u.host == "newsimg") {
+                            val idx = (u.getQueryParameter("i") ?: "").split(',').mapNotNull { it.toIntOrNull() }
+                            NewsFeed.run {
+                                NewsFeed.resolveImages(idx) { i, img ->
+                                    runOnUiThread { try { view.evaluateJavascript("window.__pjNewsImg&&window.__pjNewsImg($i,${JSONObject.quote(img)})", null) } catch (_: Exception) {} }
+                                }
                             }
                         }
                         if (u.host == "retry") {
@@ -721,7 +724,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
-                if (!isUserGesture) return false   // pop-ups the page opens on its own are blocked
+                if (!isUserGesture) { sniffPopupDownload(tab, resultMsg); return true }   // pop-ups the page opens on its own: only a file in them is used
                 createTab("", tab.incognito, resultMsg, tab)
                 return true
             }
@@ -886,7 +889,7 @@ class MainActivity : AppCompatActivity() {
     private fun scheduleSessionSave() {
         if (restoringSession) return
         handler.removeCallbacks(saveRun)
-        handler.postDelayed(saveRun, 3000)
+        handler.postDelayed(saveRun, 12000)   // every tab is written each time: not after every small change
     }
 
     private fun saveSessionNow() {
@@ -1543,6 +1546,49 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** Every download a page starts: normal links, files the page built itself (blob:), data: addresses. */
+    private fun startWebDownload(tab: Tab, dlUrl: String, ua: String?, cd: String?, mime: String?) {
+        when {
+            dlUrl.startsWith("blob:") -> WebDownloads.startBlob(this, tab, dlUrl, cd, mime)
+            dlUrl.startsWith("data:") -> WebDownloads.saveData(this, dlUrl, cd, mime)
+            dlUrl.startsWith("http", ignoreCase = true) -> {
+                val name = Naming.sanitize(URLUtil.guessFileName(dlUrl, cd, mime))
+                DownloadEngine.enqueue(
+                    dlUrl, name, Naming.kindFromMime(mime, name), tab.url, ua ?: tab.webView.settings.userAgentString,
+                    CookieManager.getInstance().getCookie(dlUrl)
+                )
+                announceDownloads(1)
+            }
+        }
+    }
+
+    /**
+     * "Please wait 5 seconds ..." download pages open the file in a pop-up from a timer (no tap = "not user initiated").
+     * The pop-up goes to a hidden, script-free browser that only watches where it ends up: a file is downloaded, anything else
+     * (ads) is dropped.
+     */
+    private fun sniffPopupDownload(tab: Tab, resultMsg: android.os.Message) {
+        val tmp = WebView(this)
+        tmp.settings.javaScriptEnabled = false
+        tmp.settings.domStorageEnabled = false
+        tmp.settings.userAgentString = tab.webView.settings.userAgentString
+        var done = false
+        val kill = Runnable { if (!done) { done = true; try { tmp.stopLoading(); tmp.destroy() } catch (_: Exception) {} } }
+        tmp.setDownloadListener { u, ua, cd, mime, _ ->
+            if (!done) { startWebDownload(tab, u, ua, cd, mime); handler.post(kill) }
+        }
+        tmp.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val u = request.url.toString()
+                if (WebDownloads.looksLikeFile(u)) { startWebDownload(tab, u, null, null, null); handler.post(kill); return true }
+                return false   // a redirect: follow it, it may end in a file
+            }
+        }
+        (resultMsg.obj as WebView.WebViewTransport).webView = tmp
+        resultMsg.sendToTarget()
+        handler.postDelayed(kill, 20000)
+    }
+
     private fun announceDownloads(count: Int) {
         Snackbar.make(container, if (count == 1) "Download started" else "$count downloads started", Snackbar.LENGTH_LONG)
             .setAction("View") { startInternal(Intent(this, DownloadsActivity::class.java)) }
@@ -1675,7 +1721,9 @@ class MainActivity : AppCompatActivity() {
         )
         val pick = pickPjSource(tab, main) ?: bestSniffedStream(tab)?.let { VideoInfo(it.url, main.posMs, main.title, main.ref) } ?: return
         val p = InPagePlayer(
-            this, root, tab, pick.src, pick.posMs, pick.ref ?: tab.url,
+            this, root, tab, pick.src,
+            if (pick.posMs > 3000 && (Prefs.continueWebPos || !(i.optBoolean("paused", false)))) pick.posMs else 0L,
+            pick.ref ?: tab.url,
             onClosed = { restore, byUser ->
                 if (inPage?.tab === tab) inPage = null
                 if (restore) {
@@ -1836,12 +1884,19 @@ class MainActivity : AppCompatActivity() {
         if (main != null && playableByPjPlayer(main.src)) return main
         val vi = tab.vinfo?.takeIf { android.os.SystemClock.elapsedRealtime() - it.at < 8000 }
         if (vi != null && playableByPjPlayer(vi.src)) {
-            return VideoInfo(vi.src, if (vi.live) 0L else (vi.pos * 1000).toLong(), vi.title.ifBlank { tab.title }, vi.ref.takeIf { it.startsWith("http") })
+            return VideoInfo(vi.src, if (vi.live) 0L else freshPos(tab, main, vi.pos), vi.title.ifBlank { tab.title }, vi.ref.takeIf { it.startsWith("http") })
         }
         if (main == null && vi == null) return null // no video element involved
         val s = bestSniffedStream(tab) ?: return null
-        val pos = if (vi?.live == true) 0L else (main?.posMs ?: vi?.let { (it.pos * 1000).toLong() } ?: 0L)
+        val pos = if (vi?.live == true) 0L else freshPos(tab, main, vi?.pos ?: 0.0)
         return VideoInfo(s.url, pos, (vi?.title ?: tab.title).ifBlank { tab.title }, vi?.ref?.takeIf { it.startsWith("http") })
+    }
+
+    /** The web page's current position: the video that was just read, else the last "playing" report of any frame, else the report's own. */
+    private fun freshPos(tab: Tab, main: VideoInfo?, reported: Double): Long {
+        if (main != null && main.posMs > 0) return main.posMs
+        if (android.os.SystemClock.elapsedRealtime() - tab.webPosAt < 6000 && tab.webPos > 0) return (tab.webPos * 1000).toLong()
+        return (reported * 1000).toLong()
     }
 
     /** Prefers HLS playlists (the real stream) over plain files (often ads / previews). */

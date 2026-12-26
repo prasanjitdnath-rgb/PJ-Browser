@@ -96,28 +96,42 @@
     var list=document.getElementById('nlist'), msg=document.getElementById('nmsg'), btn=document.getElementById('nbtn');
     btn.onclick=function(){ more(); };
     function esc(t){var d=document.createElement('div');d.textContent=t;return d.innerHTML;}
+    // navigations to pj:// are queued one after the other (two at the same moment would replace each other)
+    var navQ=[], navBusy=false;
+    function nav(u){ navQ.push(u); if(!navBusy) pump(); }
+    function pump(){ if(!navQ.length){ navBusy=false; return; } navBusy=true; location.href=navQ.shift(); setTimeout(pump,90); }
     function more(){
       if(busy||done) return; busy=true;
       msg.textContent=first?'':'Loading more...';
       btn.style.display='none';
-      location.href='pj://news?offset='+offset+'&t='+Date.now();
+      nav('pj://news?offset='+offset+'&t='+Date.now());
     }
+    // thumbnails arrive a moment after the headlines (the app reads each article's preview picture)
+    window.__pjNewsImg=function(x,u){
+      var el=document.querySelector('.nimg[data-x="'+x+'"]'); if(!el||!u) return;
+      var im=document.createElement('img'); im.referrerPolicy='no-referrer'; im.alt='';
+      im.onload=function(){ el.textContent=''; el.appendChild(im); };
+      im.src=u;
+    };
     window.__pjNews=function(d){
       busy=false;
       if(first){ list.innerHTML=''; first=false; }
       msg.textContent='';
       if(d.error&&d.offset===0){ msg.innerHTML='News could not be loaded. <a href="#" onclick="location.reload();return false">Try again</a>'; done=true; return; }
+      var want=[];
       d.items.forEach(function(n){
         var a=document.createElement('a'); a.className='nrow'; a.href=n.u;
-        a.innerHTML='<div class="nimg">'+(n.i?'<img referrerpolicy="no-referrer" loading="lazy" alt="" src="'+n.i.replace(/"/g,'&quot;')+'" onerror="this.parentNode.textContent=\'\\uD83D\\uDCF0\'">':'\uD83D\uDCF0')+'</div>'
+        a.innerHTML='<div class="nimg" data-x="'+n.x+'">'+(n.i?'<img referrerpolicy="no-referrer" loading="lazy" alt="" src="'+n.i.replace(/"/g,'&quot;')+'" onerror="this.parentNode.textContent=\'\\uD83D\\uDCF0\'">':'\uD83D\uDCF0')+'</div>'
           +'<div class="ntxt"><div class="ntit">'+esc(n.t)+'</div><div class="nmeta">'+esc(n.s)+(n.s&&n.a?' \u2022 ':'')+esc(n.a)+'</div></div>';
         list.appendChild(a); count++;
+        if(!n.i) want.push(n.x);
         if(AD&&count%10===0){
           var ad=document.createElement('div'); ad.className='nad';
           try{ ad.appendChild(document.createRange().createContextualFragment(AD)); }catch(e){ ad.innerHTML=AD; }
           list.appendChild(ad);
         }
       });
+      for(var q=0;q<want.length;q+=5) nav('pj://newsimg?i='+want.slice(q,q+5).join(',')+'&t='+Date.now());
       offset=d.offset+d.items.length; done=d.done||d.items.length===0;
       if(done&&count>0) msg.textContent='You are up to date';
       else if(!AUTO&&!done) btn.style.display='block';

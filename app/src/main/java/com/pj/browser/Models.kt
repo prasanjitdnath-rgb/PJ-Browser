@@ -34,6 +34,8 @@ class Tab(val webView: WebView, val incognito: Boolean) {
     @Volatile var pageHost: String = ""    // host of the page being shown (for third-party ad checks)
     var slowScripted: Boolean = false      // the slow-connection page script was already injected into this page
     var chipSeen: Int = 0                  // number of playable videos the PJ Player button was last shown for
+    var webPos: Double = 0.0                // last playback position (seconds) any frame of the page reported while playing
+    var webPosAt: Long = 0L
     var vinfo: VInfo? = null               // last playing <video> reported by any frame of this tab
     var pendingCred: PendingCred? = null   // login just typed, waiting to see if it worked
     var fillShown: String = ""             // page for which the "fill saved login" bar was already shown

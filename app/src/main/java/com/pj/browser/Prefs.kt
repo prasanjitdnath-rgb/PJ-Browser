@@ -49,7 +49,6 @@ object Prefs {
     }
 
     // privacy
-    val adBlock: Boolean get() = bool("adblock", true)
     val blockThirdPartyCookies: Boolean get() = bool("block_3p_cookies", false)
     val clearOnExit: Boolean get() = bool("clear_on_exit", false)
     val javascript: Boolean get() = bool("javascript", true)

@@ -76,12 +76,16 @@ object NewsFeed {
         return items.ifEmpty { cache?.takeIf { it.key == key }?.items ?: emptyList() }
     }
 
-    fun prefetch() { if (enabled()) Bg.io.execute { try { load() } catch (_: Throwable) {} } }
+    /** Own threads: the shared single background thread (history, favicons) must never wait for the network. */
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(4) { r -> Thread(r, "news").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+
+    fun run(block: () -> Unit) { pool.execute { try { block() } catch (_: Throwable) {} } }
+
+    fun prefetch() { if (enabled()) run { load() } }
 
     // ---------------------------------------------------------------- thumbnails: the article's own preview picture (og:image)
 
     private val imgCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val imgPool = java.util.concurrent.Executors.newFixedThreadPool(6)
     private val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
 
     private val imgClient by lazy {
@@ -92,11 +96,47 @@ object NewsFeed {
     private val ogRe1 = Regex("<meta[^>]+(?:property|name)=[\"'](?:og:image(?::secure_url)?|twitter:image(?::src)?)[\"'][^>]*content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
     private val ogRe2 = Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]*(?:property|name)=[\"'](?:og:image(?::secure_url)?|twitter:image(?::src)?)[\"']", RegexOption.IGNORE_CASE)
 
-    /** The preview picture of an article ("" if it has none): only the first 200 KB of the page are read. */
-    private fun ogImage(pageUrl: String): String {
-        imgCache[pageUrl]?.let { return it }
-        var found = ""
+    /** Google News links point to a redirect page; this finds the publisher's real address (older links hold it inside, newer ones need Google's lookup). */
+    private fun decodeGoogle(link: String): String? {
+        val u = Uri.parse(link)
+        val segs = u.pathSegments
+        if (u.host != "news.google.com" || segs.size < 2 || segs[segs.size - 2] !in setOf("articles", "read")) return null
+        val id = segs.last()
         try {
+            val bytes = android.util.Base64.decode(id, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+            var d = String(bytes, Charsets.ISO_8859_1)
+            if (d.startsWith("\u0008\u0013\"")) d = d.substring(3)
+            if (d.endsWith("\u00d2\u0001\u0000")) d = d.dropLast(3)
+            if (d.isNotEmpty()) {
+                val len = d[0].code and 0xff
+                d = if (len >= 0x80) d.substring(minOf(2, d.length), minOf(d.length, len + 1)) else d.substring(1, minOf(d.length, len + 1))
+                if (!d.startsWith("AU_yqL") && d.startsWith("http")) return d
+            }
+        } catch (_: Exception) {}
+        return try {
+            val page = Request.Builder().url("https://news.google.com/rss/articles/$id?hl=en-US&gl=US&ceid=US:en").header("User-Agent", UA).header("Cookie", "CONSENT=YES+cb").build()
+                .let { imgClient.newCall(it).execute().use { r -> r.body?.string() ?: "" } }
+            val sg = Regex("data-n-a-sg=\"([^\"]+)\"").find(page)?.groupValues?.get(1) ?: return null
+            val ts = Regex("data-n-a-ts=\"([^\"]+)\"").find(page)?.groupValues?.get(1) ?: return null
+            val inner = "[\"garturlreq\",[[\"X\",\"X\",[\"X\",\"X\"],null,null,1,1,\"US:en\",null,1,null,null,null,null,null,0,1],\"X\",\"X\",1,[1,1,1],1,1,null,0,0,null,0],\"$id\",$ts,\"$sg\"]"
+            val freq = "[[[\"Fbv4je\"," + JSONObject.quote(inner) + ",null,\"generic\"]]]"
+            val body = okhttp3.FormBody.Builder().add("f.req", freq).build()
+            val req = Request.Builder().url("https://news.google.com/_/DotsSplashUi/data/batchexecute").post(body)
+                .header("User-Agent", UA).header("Cookie", "CONSENT=YES+cb").build()
+            val text = imgClient.newCall(req).execute().use { r -> r.body?.string() ?: "" }
+            val line = text.lines().firstOrNull { it.startsWith("[[") } ?: return null
+            val res = JSONArray(JSONArray(line).getJSONArray(0).getString(2))
+            res.getString(1).takeIf { it.startsWith("http") }
+        } catch (_: Exception) { null }
+    }
+
+    /** The preview picture of an article ("" if it has none): only the first 200 KB of the page are read. */
+    private fun ogImage(link: String): String {
+        imgCache[link]?.let { return it }
+        var found = ""
+        var definitive = true
+        try {
+            val pageUrl = decodeGoogle(link) ?: link
             if (!pageUrl.contains("news.google.com")) {
                 val req = Request.Builder().url(pageUrl).header("User-Agent", UA).header("Accept", "text/html").build()
                 imgClient.newCall(req).execute().use { r ->
@@ -109,29 +149,35 @@ object NewsFeed {
                     }
                 }
             }
-        } catch (_: Exception) {}
-        if (imgCache.size > 300) imgCache.clear()
-        imgCache[pageUrl] = found
+        } catch (_: Exception) { definitive = false }   // a time-out is not "no picture": ask again next time
+        if (definitive) {
+            if (imgCache.size > 300) imgCache.clear()
+            imgCache[link] = found
+        }
         return found
     }
 
-    /** Fills the missing thumbnails of these headlines (parallel, at most ~6 seconds in total). */
-    private fun addImages(items: List<NewsItem>) {
-        val todo = items.filter { it.image.isBlank() }
-        if (todo.isEmpty()) return
-        val tasks = todo.map { n -> java.util.concurrent.Callable { n.image = ogImage(n.url) } }
-        try { imgPool.invokeAll(tasks, 6, TimeUnit.SECONDS) } catch (_: Exception) {}
+    /** Looks up the thumbnails of these headlines (by position in the list), a few at a time; [onImage] is called as each one arrives. */
+    fun resolveImages(indices: List<Int>, onImage: (Int, String) -> Unit) {
+        val all = load()
+        for (i in indices.distinct().take(12)) {
+            val n = all.getOrNull(i) ?: continue
+            if (n.image.isNotBlank()) { onImage(i, n.image); continue }
+            run {
+                val img = ogImage(n.url)
+                if (img.isNotBlank()) { n.image = img; onImage(i, img) }
+            }
+        }
     }
 
     /** One page for the start page: {"offset":0,"items":[...],"done":false} */
     fun pageJson(offset: Int): String {
         val all = load()
         val to = minOf(all.size, offset + PAGE)
-        if (offset < to) addImages(all.subList(offset, to))
         val arr = JSONArray()
         for (i in offset until to) {
             val n = all[i]
-            arr.put(JSONObject().put("t", n.title).put("u", n.url).put("s", n.source).put("i", n.image).put("a", ago(n.timeMs)))
+            arr.put(JSONObject().put("x", i).put("t", n.title).put("u", n.url).put("s", n.source).put("i", n.image).put("a", ago(n.timeMs)))
         }
         return JSONObject().put("offset", offset).put("items", arr).put("done", to >= all.size).put("error", all.isEmpty()).toString()
     }
