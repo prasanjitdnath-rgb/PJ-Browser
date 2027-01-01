@@ -42,7 +42,7 @@ class LibraryActivity : AppCompatActivity() {
         setContentView(R.layout.activity_library)
         Anim.pressAll(findViewById(android.R.id.content))
         isHistory = intent.getStringExtra(MODE) != BOOKMARKS
-        store = UrlStore(this, if (isHistory) "history" else "bookmarks", if (isHistory) 500 else 500)
+        store = UrlStore(this, if (isHistory) "history" else "bookmarks", if (isHistory) 2000 else 5000)
 
         findViewById<TextView>(R.id.title).text = if (isHistory) "History" else "Bookmarks"
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }

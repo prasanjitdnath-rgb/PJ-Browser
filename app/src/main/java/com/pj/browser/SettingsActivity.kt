@@ -34,6 +34,45 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     class SettingsFragment : PreferenceFragmentCompat() {
+        private var backupPassword = ""
+        private val saveBackup = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri != null) work("Backup saved") { ctx ->
+                val bytes = Backup.export(ctx, backupPassword)
+                ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+            }
+        }
+
+        private val openBackup = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) askPassword { pass ->
+                work("Backup imported. Restart the browser.") { ctx ->
+                    Backup.import(ctx, pass, ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+                }
+            }
+        }
+
+        private fun work(done: String, job: (android.content.Context) -> Unit) {
+            val ctx = requireContext().applicationContext
+            Thread {
+                val msg = try { job(ctx); done } catch (_: Exception) { "Failed: wrong password, damaged file or no screen lock" }
+                android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show() }
+            }.start()
+        }
+
+        private fun askPassword(ok: (String) -> Unit) {
+            val box = android.widget.EditText(requireContext())
+            box.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            AlertDialog.Builder(requireContext())
+                .setTitle("Backup password (8+ characters)")
+                .setView(box)
+                .setPositiveButton("OK") { _, _ ->
+                    val p = box.text.toString()
+                    if (p.length >= 8) ok(p) else Toast.makeText(requireContext(), "Password too short", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null).show()
+        }
+
+        private fun unlock(ok: () -> Unit) = Auth.require(requireActivity() as AppCompatActivity, "Backup includes saved passwords") { ok() }
+
         override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
             super.onViewCreated(view, savedInstanceState)
             listView?.let {
@@ -64,6 +103,12 @@ class SettingsActivity : AppCompatActivity() {
                         .show()
                 }
                 true
+            }
+            findPreference<Preference>("backup_export")?.setOnPreferenceClickListener {
+                unlock { askPassword { backupPassword = it; saveBackup.launch("pj-browser.pjbackup") } }; true
+            }
+            findPreference<Preference>("backup_import")?.setOnPreferenceClickListener {
+                unlock { openBackup.launch(arrayOf("*/*")) }; true
             }
             findPreference<Preference>("open_passwords")?.setOnPreferenceClickListener {
                 startActivity(android.content.Intent(requireContext(), PasswordsActivity::class.java)); true

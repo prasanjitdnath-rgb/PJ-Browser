@@ -159,8 +159,8 @@ class MainActivity : AppCompatActivity() {
         urlBar.setOnLongClickListener { showAddressMenu(); true }
         siteIcon.setOnClickListener { current?.let { t -> SiteInfo.show(this, t, history) { u -> createTab(u) } } }
 
-        bookmarks = UrlStore(this, "bookmarks", 500)
-        history = UrlStore(this, "history", 200)
+        bookmarks = UrlStore(this, "bookmarks", 5000)
+        history = UrlStore(this, "history", 2000)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -185,7 +185,7 @@ class MainActivity : AppCompatActivity() {
 
         // multi-tab grid
         tabAdapter = TabAdapter(
-            tabs = { tabs },
+            tabs = { shownTabs() },
             current = { current },
             onSelect = { switchTo(it); closeTabSwitcher() },
             onClose = { closeTab(it); tabAdapter.notifyDataSetChanged() }
@@ -472,6 +472,9 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = false
             mediaPlaybackRequiresUserGesture = true
+            javaScriptEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            databaseEnabled = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = if (incognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
             setSupportMultipleWindows(true)   // sign-in pop-ups (Google, Facebook...) need a real window.opener
@@ -589,6 +592,12 @@ class MainActivity : AppCompatActivity() {
                         return true
                     }
                 }
+                // stay in the browser instead of jumping to another app
+                if (u.scheme == "intent" || u.scheme == "market") {
+                    val web = try { Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url") } catch (_: Exception) { null }
+                    if (web != null && web.startsWith("http")) { view.loadUrl(web); return true }
+                    if (u.toString().contains("scheme=upi").not()) return true
+                }
                 try {
                     val intent = if (u.scheme == "intent") Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME)
                     else Intent(Intent.ACTION_VIEW, u)
@@ -629,6 +638,10 @@ class MainActivity : AppCompatActivity() {
             // pages that change without loading again (single-page sites, back / forward): the in-page player belongs to the old page
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                if (url.substringBefore('#') != tab.mediaPage) {
+                    if (tab.mediaPage.isNotEmpty() && !isReload) synchronized(tab.media) { tab.media.clear() }
+                    tab.mediaPage = url.substringBefore('#')
+                }
                 val ip = inPage
                 if (ip != null && ip.tab === tab && url.substringBefore('#') != inPageUrl.substringBefore('#')) closeInPage(true)
             }
@@ -652,6 +665,7 @@ class MainActivity : AppCompatActivity() {
                 tab.loading = false
                 tab.slowScripted = false
                 passFlow.pageFinished(tab)
+                if (Prefs.bool("autofill_forms", false) && !tab.incognito && url.startsWith("https://")) view.evaluateJavascript(AUTOFILL, null)
                 scheduleSessionSave()
                 NetBoost.pageFinished()
                 NetBoost.prewarmLinks(view)
@@ -995,7 +1009,56 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var tabQuery = ""
+    private var tabMenuReady = false
+
+    private fun shownTabs(): List<Tab> =
+        if (tabQuery.isEmpty()) tabs else tabs.filter { it.title.contains(tabQuery, true) || it.url.contains(tabQuery, true) }
+
+    private fun setupTabTools() {
+        if (tabMenuReady) return
+        tabMenuReady = true
+        findViewById<android.widget.EditText>(R.id.tsSearch).addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { tabQuery = s.toString().trim(); tabAdapter.notifyDataSetChanged() }
+        })
+        fun newTab(incognito: Boolean) { createTab(Prefs.home, incognito); closeTabSwitcher() }
+        findViewById<View>(R.id.tsNew).setOnClickListener { newTab(false) }
+        findViewById<View>(R.id.tsMenu).setOnClickListener { v ->
+            val menu = android.widget.PopupMenu(this, v)
+            listOf("New tab", "New Incognito tab", "Close all tabs", "Select tabs", "Delete browsing data", "Settings")
+                .forEachIndexed { i, t -> menu.menu.add(0, i, i, t) }
+            menu.setOnMenuItemClickListener {
+                when (it.itemId) {
+                    0 -> newTab(false)
+                    1 -> newTab(true)
+                    2 -> { tabs.toList().forEach { t -> closeTab(t) }; closeTabSwitcher() }
+                    3 -> selectTabs()
+                    else -> startInternal(Intent(this, SettingsActivity::class.java))
+                }
+                true
+            }
+            menu.show()
+        }
+    }
+
+    private fun selectTabs() {
+        val list = tabs.toList()
+        val picked = BooleanArray(list.size)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Select tabs")
+            .setMultiChoiceItems(list.map { it.title.ifBlank { it.url } }.toTypedArray(), picked) { _, i, on -> picked[i] = on }
+            .setPositiveButton("Close selected") { _, _ ->
+                list.forEachIndexed { i, t -> if (picked[i]) closeTab(t) }
+                tabAdapter.notifyDataSetChanged()
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
     private fun openTabSwitcher() {
+        setupTabTools()
+        findViewById<android.widget.EditText>(R.id.tsSearch).setText("")
         current?.let { captureThumb(it) }
         tabAdapter.notifyDataSetChanged()
         mainUi.visibility = View.INVISIBLE
@@ -1157,7 +1220,12 @@ class MainActivity : AppCompatActivity() {
             )
         }
         row(R.drawable.ic_play, "Open video in PJ Player") { openVideoInPjPlayer(tab) }
-        row(R.drawable.ic_pip, "Floating video (mini player)") { openVideoInPjPlayer(tab, true) }
+        row(R.drawable.ic_close, "Exit browser (kill switch)") {
+            saveSessionNow()
+            stopService(Intent(this, BackgroundPlayService::class.java))
+            finishAndRemoveTask()
+            handler.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 400)
+        }
         row(R.drawable.ic_speed, "Video speed") { showSpeedDialog() }
         row(R.drawable.ic_desktop, "Desktop site", tab.desktop) {
             tab.desktop = !tab.desktop
@@ -1353,7 +1421,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {
             }
-            showMediaSheet(tab, found.values.filter { Prefs.mediaImages || it.kind != MediaKind.IMAGE }.sortedBy { it.kind.ordinal }.take(300))
+            showMediaSheet(tab, found.values.filter { Prefs.mediaImages || it.kind != MediaKind.IMAGE }.distinctBy { it.url.replace(Regex("([?&])(range|bytes|bytestart|byteend|rn|rbuf)=[^&]*"), "$1").replace(Regex("[?&]+(?=&|$)"), "") }.sortedBy { it.kind.ordinal }.take(300))
         }
     }
 
@@ -1748,7 +1816,6 @@ class MainActivity : AppCompatActivity() {
 
     private var pjChip: View? = null
     private var pjPlayBtn: View? = null
-    private var pjFloatBtn: View? = null
     private var chipTab: Tab? = null
     private val hideChip = Runnable { pjChip?.let { if (it.visibility == View.VISIBLE) Anim.fadeOut(it, 160) } }
 
@@ -1764,7 +1831,7 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { onClick() }
     }
 
-    /** Two round, icon-only buttons (play / floating video) that appear for a few seconds when a page has a playable video. */
+    /** A round play button that appears for a few seconds when a page has a playable video. */
     private fun buildPlayChip() {
         val root = findViewById<View>(R.id.mainUi).parent as ViewGroup
         val box = LinearLayout(this).apply {
@@ -1772,17 +1839,12 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
         }
-        // both buttons always exist; Browser Settings decides which one is shown (takes effect at once, no restart)
+        // the button always exists; Browser Settings decides whether it is shown (takes effect at once, no restart)
         pjPlayBtn = roundButton(R.drawable.ic_play, 54, 0xF01E6FE8.toInt()) {
             handler.removeCallbacks(hideChip); box.visibility = View.GONE
             current?.let { openVideoInPjPlayer(it, false) }
         }
-        pjFloatBtn = roundButton(R.drawable.ic_pip, 42, 0xE6222B3F.toInt()) {
-            handler.removeCallbacks(hideChip); box.visibility = View.GONE
-            current?.let { openVideoInPjPlayer(it, true) }
-        }
         box.addView(pjPlayBtn)
-        box.addView(pjFloatBtn)
         root.addView(
             box, 1,
             android.widget.FrameLayout.LayoutParams(
@@ -1802,8 +1864,7 @@ class MainActivity : AppCompatActivity() {
         val chip = pjChip ?: return
         val host = hostOf(tab.url)
         pjPlayBtn?.visibility = if (Prefs.pjPlayButton) View.VISIBLE else View.GONE
-        pjFloatBtn?.visibility = if (Prefs.pjFloatButton) View.VISIBLE else View.GONE
-        val n = if ((Prefs.pjPlayButton || Prefs.pjFloatButton) && customView == null && tabSwitcher.visibility != View.VISIBLE &&
+        val n = if (Prefs.pjPlayButton && customView == null && tabSwitcher.visibility != View.VISIBLE &&
             noPjPlayerHosts.none { host == it || host.endsWith(".$it") }
         ) playableCount(tab) else 0
         if (chipTab !== tab) {
@@ -1993,3 +2054,22 @@ class MainActivity : AppCompatActivity() {
         applyFullscreen()
     }
 }
+
+/** Remembers ordinary form fields per site and fills empty ones next time. Passwords, cards and OTPs are skipped. */
+private val AUTOFILL = """
+(function(){
+if(window.__pjaf)return;window.__pjaf=1;
+var K='__pj_autofill',skip=/pass|pwd|otp|cvv|cvc|card|\bpin|captcha|account|aadhaar|\bpan|ssn/i;
+function load(){try{return JSON.parse(localStorage.getItem(K))||{}}catch(e){return {}}}
+function key(el){var k=el.name||el.id;if(!k||el.disabled||el.readOnly)return null;
+if(!/^(text|email|tel|url|number|textarea|select-one)$/.test(el.type))return null;
+return skip.test(k+' '+el.autocomplete+' '+(el.placeholder||''))||/cc-|one-time/.test(el.autocomplete)?null:k}
+function fill(){var d=load();document.querySelectorAll('input,textarea,select').forEach(function(el){
+var k=key(el);if(!k||!d[k]||el.__pj)return;
+if(el.tagName==='SELECT'?el.selectedIndex>0:el.value)return;
+el.__pj=1;el.value=d[k];['input','change'].forEach(function(n){el.dispatchEvent(new Event(n,{bubbles:true}))})})}
+document.addEventListener('change',function(e){var el=e.target,k=el&&key(el);if(!k||!e.isTrusted)return;
+var d=load();d[k]=el.value;try{localStorage.setItem(K,JSON.stringify(d))}catch(x){}},true);
+document.addEventListener('focusin',fill,true);fill();
+})();
+"""

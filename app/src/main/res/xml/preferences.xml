@@ -31,6 +31,15 @@
             app:title="Homepage" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Autofill">
+        <SwitchPreferenceCompat app:key="autofill_forms" app:defaultValue="false" app:title="Auto-fill forms" app:summary="Remember what you type and fill it next time (not passwords, cards or OTPs)" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Backup">
+        <Preference app:key="backup_export" app:title="Export data" app:summary="Bookmarks, passwords, settings, last 7 days of history" />
+        <Preference app:key="backup_import" app:title="Import data" app:summary="Restore from a backup file" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Privacy &amp; security">
         <ListPreference
             app:defaultValue="strong"
@@ -226,13 +235,6 @@
             app:singleLineTitle="false"
             app:summary="Show a floating button on pages that have a playable video"
             app:title="Play button on video pages" />
-        <SwitchPreferenceCompat
-            app:defaultValue="true"
-            app:icon="@drawable/ic_pip"
-            app:key="pj_float_btn"
-            app:singleLineTitle="false"
-            app:summary="A second button that opens the video in a floating mini window"
-            app:title="Floating video button" />
         <SwitchPreferenceCompat
             app:defaultValue="false"
             app:icon="@drawable/ic_history"

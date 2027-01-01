@@ -11,12 +11,19 @@ android {
         applicationId = "com.pj.browser"
         minSdk = 24
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.15.0"
+        versionCode = 23
+        resourceConfigurations += "en"
+        versionName = "1.19.0"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("pj.keystore"); storePassword = "pjbrowser"; keyAlias = "pj"; keyPassword = "pjbrowser"
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

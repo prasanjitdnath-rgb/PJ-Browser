@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -458,7 +460,15 @@ object DownloadEngine {
                         if (now - metaT > 2_000_000_000L) { saveMeta(); metaT = now }
                     }
                 }
-                (1..conns).map { async { worker() } }.awaitAll()
+                // if the server refuses extra connections, the ones that work finish the file
+                var failure: IOException? = null
+                supervisorScope {
+                    (1..conns).map { launch { try { worker() } catch (e: IOException) { failure = e } } }.joinAll()
+                }
+                if (doneBytes() < total) {
+                    if (failure != null) delay(2000)
+                    worker()
+                }
                 ticker.cancel()
             }
         } finally {
