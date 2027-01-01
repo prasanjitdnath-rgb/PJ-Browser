@@ -188,7 +188,8 @@ class MainActivity : AppCompatActivity() {
             tabs = { shownTabs() },
             current = { current },
             onSelect = { switchTo(it); closeTabSwitcher() },
-            onClose = { closeTab(it); tabAdapter.notifyDataSetChanged() }
+            onClose = { closeTab(it); tabAdapter.notifyDataSetChanged() },
+            onMute = { toggleMute(it) }
         )
         tabList.layoutManager = GridLayoutManager(this, 2)
         tabList.adapter = tabAdapter
@@ -652,6 +653,7 @@ class MainActivity : AppCompatActivity() {
                 tab.loading = false
                 tab.slowScripted = false
                 passFlow.pageFinished(tab)
+                if (tab.muted) applyMute(tab)
                 if (Prefs.bool("autofill_forms", false) && !tab.incognito && url.startsWith("https://")) view.evaluateJavascript(AUTOFILL, null)
                 scheduleSessionSave()
                 NetBoost.pageFinished()
@@ -867,6 +869,7 @@ class MainActivity : AppCompatActivity() {
         if (idx < 0) return
         val wasCurrent = tab === current
         tabs.removeAt(idx)
+        if (!tab.incognito && tab.url.startsWith("http")) { recentClosed.add(0, tab.title to tab.url); if (recentClosed.size > 20) recentClosed.removeAt(20) }
         if (mediaTab === tab) mediaTab = null
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
         tab.scriptHandler?.remove()
@@ -999,8 +1002,57 @@ class MainActivity : AppCompatActivity() {
     private var tabQuery = ""
     private var tabMenuReady = false
 
-    private fun shownTabs(): List<Tab> =
-        if (tabQuery.isEmpty()) tabs else tabs.filter { it.title.contains(tabQuery, true) || it.url.contains(tabQuery, true) }
+    private var tabFilter = 0
+    private val recentClosed = ArrayList<Pair<String, String>>()
+
+    private val voiceSearch = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
+            createTab(resolveInput(it)); closeTabSwitcher()
+        }
+    }
+
+    private fun shownTabs(): List<Tab> = tabs.filter {
+        (tabFilter == 0 || (tabFilter == 1 && !it.incognito) || (tabFilter == 2 && it.incognito) || (tabFilter == 3 && it.group.isNotEmpty())) &&
+            (tabQuery.isEmpty() || it.title.contains(tabQuery, true) || it.url.contains(tabQuery, true))
+    }.let { l -> if (tabFilter == 3) l.sortedBy { it.group } else l }
+
+    private fun refreshTabs() {
+        findViewById<android.widget.TextView>(R.id.tsTitle).text = "${tabs.size} Open Tabs"
+        listOf(R.id.tsChip0, R.id.tsChip1, R.id.tsChip2, R.id.tsChip3, R.id.tsChip4).forEachIndexed { i, id ->
+            val chip = findViewById<android.widget.TextView>(id)
+            chip.setBackgroundResource(if (i == tabFilter) R.drawable.bg_ts_chip_on else R.drawable.bg_ts_chip)
+            chip.setTextColor(if (i == tabFilter) 0xFF0B2A5B.toInt() else 0xFFE3E5EC.toInt())
+            if (i == 0) chip.text = "All (${tabs.size})"
+            chip.setOnClickListener { if (i == 4) showRecent() else { tabFilter = i; tabAdapter.notifyDataSetChanged(); refreshTabs() } }
+        }
+    }
+
+    private fun showRecent() {
+        if (recentClosed.isEmpty()) { Toast.makeText(this, "No recently closed tabs", Toast.LENGTH_SHORT).show(); return }
+        android.app.AlertDialog.Builder(this).setTitle("Recently closed")
+            .setItems(recentClosed.map { it.first.ifBlank { it.second } }.toTypedArray()) { _, i ->
+                createTab(recentClosed.removeAt(i).second); closeTabSwitcher()
+            }.show()
+    }
+
+    private fun groupTabs() {
+        val list = tabs.toList()
+        val picked = BooleanArray(list.size)
+        val name = android.widget.EditText(this).apply { hint = "Group name (empty removes)" }
+        android.app.AlertDialog.Builder(this).setTitle("Tab Groups").setView(name)
+            .setMultiChoiceItems(list.map { it.title.ifBlank { it.url } }.toTypedArray(), picked) { _, i, on -> picked[i] = on }
+            .setPositiveButton("Save") { _, _ ->
+                list.forEachIndexed { i, t -> if (picked[i]) t.group = name.text.toString().trim() }
+                tabFilter = 3; tabAdapter.notifyDataSetChanged(); refreshTabs()
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun applyMute(t: Tab) = t.webView.evaluateJavascript(
+        "window.__pjMute=${t.muted};document.querySelectorAll('video,audio').forEach(function(m){m.muted=window.__pjMute});" +
+            "if(!window.__pjMuteOn){window.__pjMuteOn=1;document.addEventListener('play',function(e){if(window.__pjMute)e.target.muted=true},true)}", null)
+
+    private fun toggleMute(t: Tab) { t.muted = !t.muted; applyMute(t); tabAdapter.notifyDataSetChanged() }
 
     private fun setupTabTools() {
         if (tabMenuReady) return
@@ -1012,11 +1064,23 @@ class MainActivity : AppCompatActivity() {
         })
         fun newTab(incognito: Boolean) { createTab(Prefs.home, incognito); closeTabSwitcher() }
         findViewById<View>(R.id.tsNew).setOnClickListener { newTab(false) }
-        val title = findViewById<android.widget.TextView>(R.id.tsTitle)
-        title.setOnClickListener { closeTabSwitcher() }
         tabAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
-            override fun onChanged() { title.text = tabs.size.toString() }
+            override fun onChanged() { refreshTabs() }
         })
+        findViewById<View>(R.id.tsNewB).setOnClickListener { newTab(false) }
+        findViewById<View>(R.id.tsPrivateB).setOnClickListener { newTab(true) }
+        findViewById<View>(R.id.tsGroupB).setOnClickListener { groupTabs() }
+        findViewById<View>(R.id.tsCloseB).setOnClickListener {
+            android.app.AlertDialog.Builder(this).setTitle("Close all tabs?")
+                .setPositiveButton("Close all") { _, _ -> tabs.toList().forEach { closeTab(it) }; closeTabSwitcher() }
+                .setNegativeButton("Cancel", null).show()
+        }
+        findViewById<View>(R.id.tsMic).setOnClickListener {
+            try {
+                voiceSearch.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+            } catch (_: Exception) { Toast.makeText(this, "Voice search is not available", Toast.LENGTH_SHORT).show() }
+        }
         findViewById<android.widget.EditText>(R.id.tsSearch).setOnEditorActionListener { v, action, _ ->
             val q = v.text.toString().trim()
             if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH && q.isNotEmpty()) {

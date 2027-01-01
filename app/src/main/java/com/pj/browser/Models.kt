@@ -17,6 +17,8 @@ data class SniffedMedia(
 
 class Tab(val webView: WebView, val incognito: Boolean) {
     var mediaPage: String = ""
+    var muted = false
+    var group = ""
     var title: String = "New tab"
     var url: String = ""
     var desktop: Boolean = false
