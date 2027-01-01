@@ -22,6 +22,8 @@ class TabAdapter(
         val title: TextView = v.findViewById(R.id.title)
         val thumb: ImageView = v.findViewById(R.id.thumb)
         val close: ImageButton = v.findViewById(R.id.close)
+        val icon: ImageView = v.findViewById(R.id.icon)
+        val defaultText = title.currentTextColor
         val badge: TextView = v.findViewById(R.id.badgePrivate)
     }
 
@@ -41,6 +43,14 @@ class TabAdapter(
         h.thumb.setImageBitmap(t.thumb)
         h.badge.visibility = if (t.incognito) View.VISIBLE else View.GONE
         val dp = h.itemView.resources.displayMetrics.density
-        h.card.strokeWidth = if (t === current()) (3 * dp).toInt() else 0
+        h.card.strokeWidth = 0
+        val active = t === current()
+        h.card.setCardBackgroundColor(if (active) 0xFFA8C7FA.toInt() else androidx.core.content.ContextCompat.getColor(h.card.context, R.color.urlbar_bg))
+        val fg = if (active) 0xFF0B2A5B.toInt() else h.defaultText
+        h.title.setTextColor(fg)
+        h.close.setColorFilter(fg)
+        val file = android.net.Uri.parse(t.url).host?.let { Favicons.file(h.icon.context, it) }
+        h.icon.setImageBitmap(file?.let { android.graphics.BitmapFactory.decodeFile(it.path) })
+        h.icon.visibility = if (file == null) View.GONE else View.VISIBLE
     }
 }

@@ -192,19 +192,6 @@ class MainActivity : AppCompatActivity() {
         )
         tabList.layoutManager = GridLayoutManager(this, 2)
         tabList.adapter = tabAdapter
-        findViewById<View>(R.id.tsDone).setOnClickListener { closeTabSwitcher() }
-        findViewById<View>(R.id.tsNew).setOnClickListener { createTab(Prefs.home); closeTabSwitcher() }
-        findViewById<View>(R.id.tsPrivate).setOnClickListener { createTab(Prefs.home, true); closeTabSwitcher() }
-        findViewById<View>(R.id.tsCloseAll).setOnClickListener {
-            val old = tabs.toList()
-            tabs.clear()
-            current = null
-            container.removeAllViews()
-            mediaTab = null
-            old.forEach { it.scriptHandler?.remove(); it.webView.destroy() }
-            createTab(Prefs.home)
-            closeTabSwitcher()
-        }
 
         // long-press anywhere in the fullscreen video view = hold-to-speed fallback
         fullscreen.setOnTouchListener { _, e ->
@@ -1025,6 +1012,18 @@ class MainActivity : AppCompatActivity() {
         })
         fun newTab(incognito: Boolean) { createTab(Prefs.home, incognito); closeTabSwitcher() }
         findViewById<View>(R.id.tsNew).setOnClickListener { newTab(false) }
+        val title = findViewById<android.widget.TextView>(R.id.tsTitle)
+        title.setOnClickListener { closeTabSwitcher() }
+        tabAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
+            override fun onChanged() { title.text = tabs.size.toString() }
+        })
+        findViewById<android.widget.EditText>(R.id.tsSearch).setOnEditorActionListener { v, action, _ ->
+            val q = v.text.toString().trim()
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH && q.isNotEmpty()) {
+                (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+                createTab(resolveInput(q)); closeTabSwitcher(); true
+            } else false
+        }
         findViewById<View>(R.id.tsMenu).setOnClickListener { v ->
             val menu = android.widget.PopupMenu(this, v)
             listOf("New tab", "New Incognito tab", "Close all tabs", "Select tabs", "Delete browsing data", "Settings")
