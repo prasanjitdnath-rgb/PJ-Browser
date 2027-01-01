@@ -171,33 +171,17 @@
         android:orientation="vertical"
         android:visibility="gone">
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:padding="16dp">
-<TextView android:id="@+id/tsNew" android:layout_width="56dp" android:layout_height="56dp" android:gravity="center" android:background="@drawable/bg_ts_add" android:text="+" android:textColor="#0B2A5B" android:textSize="30sp"/>
+<TextView android:id="@+id/tsNew" android:layout_width="44dp" android:layout_height="44dp" android:gravity="center" android:background="@drawable/bg_ts_add" android:text="+" android:textColor="#0B2A5B" android:textSize="28sp"/>
 <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-<TextView android:id="@+id/tsTitle" android:layout_width="wrap_content" android:layout_height="56dp" android:gravity="center" android:textColor="#E3E5EC" android:background="@drawable/bg_ts_pill" android:paddingHorizontal="22dp" android:textSize="18sp"/>
+<LinearLayout android:layout_width="wrap_content" android:layout_height="52dp" android:background="@drawable/bg_ts_seg" android:padding="4dp">
+<TextView android:id="@+id/tsTitle" android:layout_width="48dp" android:layout_height="match_parent" android:gravity="center" android:textColor="#E3E5EC" android:textSize="13sp" android:textStyle="bold"/>
+<ImageView android:id="@+id/tsGroups" android:layout_width="48dp" android:layout_height="match_parent" android:padding="9dp" android:src="@drawable/ic_ts_groups" android:contentDescription="Tab groups"/>
+</LinearLayout>
 <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-<TextView android:id="@+id/tsMenu" android:layout_width="48dp" android:layout_height="56dp" android:gravity="center" android:textColor="#E3E5EC" android:text="⋮" android:textSize="28sp"/>
+<TextView android:id="@+id/tsMenu" android:layout_width="44dp" android:layout_height="44dp" android:gravity="center" android:text="⋮" android:textColor="#E3E5EC" android:textSize="28sp"/>
 </LinearLayout>
-<LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:gravity="center_vertical" android:layout_marginHorizontal="16dp" android:background="@drawable/bg_ts_search" android:paddingHorizontal="16dp">
-<ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_ts_search"/>
-<EditText android:id="@+id/tsSearch" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@null" android:paddingHorizontal="12dp" android:hint="Search tabs or enter URL" android:textColor="#E3E5EC" android:textColorHint="#9A9DA6" android:inputType="text" android:imeOptions="actionSearch"/>
-<ImageView android:id="@+id/tsMic" android:layout_width="32dp" android:layout_height="32dp" android:padding="4dp" android:src="@drawable/ic_ts_mic" android:contentDescription="Voice search"/>
-</LinearLayout>
-<HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
-<LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="12dp">
-<TextView android:id="@+id/tsChip0" android:layout_width="wrap_content" android:layout_height="44dp" android:gravity="center" android:textColor="#E3E5EC" android:layout_marginHorizontal="4dp" android:paddingHorizontal="18dp" android:text="All"/>
-<TextView android:id="@+id/tsChip1" android:layout_width="wrap_content" android:layout_height="44dp" android:gravity="center" android:textColor="#E3E5EC" android:layout_marginHorizontal="4dp" android:paddingHorizontal="18dp" android:text="Tabs"/>
-<TextView android:id="@+id/tsChip2" android:layout_width="wrap_content" android:layout_height="44dp" android:gravity="center" android:textColor="#E3E5EC" android:layout_marginHorizontal="4dp" android:paddingHorizontal="18dp" android:text="Private"/>
-<TextView android:id="@+id/tsChip3" android:layout_width="wrap_content" android:layout_height="44dp" android:gravity="center" android:textColor="#E3E5EC" android:layout_marginHorizontal="4dp" android:paddingHorizontal="18dp" android:text="Groups"/>
-<TextView android:id="@+id/tsChip4" android:layout_width="wrap_content" android:layout_height="44dp" android:gravity="center" android:textColor="#E3E5EC" android:layout_marginHorizontal="4dp" android:paddingHorizontal="18dp" android:text="Recent"/>
-</LinearLayout>
-</HorizontalScrollView>
-<androidx.recyclerview.widget.RecyclerView android:id="@+id/tsList" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp"/>
-<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:background="#1D1F25" android:paddingVertical="10dp">
-<TextView android:id="@+id/tsNewB" android:layout_width="0dp" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E3E5EC" android:layout_weight="1" android:drawableTop="@drawable/ic_ts_plus" android:drawablePadding="4dp" android:text="New Tab"/>
-<TextView android:id="@+id/tsPrivateB" android:layout_width="0dp" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E3E5EC" android:layout_weight="1" android:drawableTop="@drawable/ic_ts_mask" android:drawablePadding="4dp" android:text="Private"/>
-<TextView android:id="@+id/tsCloseB" android:layout_width="0dp" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E3E5EC" android:layout_weight="1" android:drawableTop="@drawable/ic_ts_trash" android:drawablePadding="4dp" android:text="Close All"/>
-<TextView android:id="@+id/tsGroupB" android:layout_width="0dp" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E3E5EC" android:layout_weight="1" android:drawableTop="@drawable/ic_ts_groups" android:drawablePadding="4dp" android:text="Tab Groups"/>
-</LinearLayout>
+<EditText android:id="@+id/tsSearch" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginHorizontal="16dp" android:layout_marginBottom="12dp" android:background="@drawable/bg_ts_pill" android:paddingHorizontal="20dp" android:hint="Search your tabs" android:textColor="#E3E5EC" android:textColorHint="#C4C7D0" android:inputType="text" android:imeOptions="actionSearch"/>
+<androidx.recyclerview.widget.RecyclerView android:id="@+id/tsList" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="8dp"/>
     </LinearLayout>
 
     <FrameLayout

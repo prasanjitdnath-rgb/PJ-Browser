@@ -188,8 +188,7 @@ class MainActivity : AppCompatActivity() {
             tabs = { shownTabs() },
             current = { current },
             onSelect = { switchTo(it); closeTabSwitcher() },
-            onClose = { closeTab(it); tabAdapter.notifyDataSetChanged() },
-            onMute = { toggleMute(it) }
+            onClose = { closeTab(it); tabAdapter.notifyDataSetChanged() }
         )
         tabList.layoutManager = GridLayoutManager(this, 2)
         tabList.adapter = tabAdapter
@@ -653,7 +652,6 @@ class MainActivity : AppCompatActivity() {
                 tab.loading = false
                 tab.slowScripted = false
                 passFlow.pageFinished(tab)
-                if (tab.muted) applyMute(tab)
                 if (Prefs.bool("autofill_forms", false) && !tab.incognito && url.startsWith("https://")) view.evaluateJavascript(AUTOFILL, null)
                 scheduleSessionSave()
                 NetBoost.pageFinished()
@@ -1001,30 +999,25 @@ class MainActivity : AppCompatActivity() {
 
     private var tabQuery = ""
     private var tabMenuReady = false
-
-    private var tabFilter = 0
+    private var groupView = false
     private val recentClosed = ArrayList<Pair<String, String>>()
 
-    private val voiceSearch = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
-        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
-            createTab(resolveInput(it)); closeTabSwitcher()
-        }
-    }
-
     private fun shownTabs(): List<Tab> = tabs.filter {
-        (tabFilter == 0 || (tabFilter == 1 && !it.incognito) || (tabFilter == 2 && it.incognito) || (tabFilter == 3 && it.group.isNotEmpty())) &&
-            (tabQuery.isEmpty() || it.title.contains(tabQuery, true) || it.url.contains(tabQuery, true))
-    }.let { l -> if (tabFilter == 3) l.sortedBy { it.group } else l }
+        (!groupView || it.group.isNotEmpty()) && (tabQuery.isEmpty() || it.title.contains(tabQuery, true) || it.url.contains(tabQuery, true))
+    }.let { l -> if (groupView) l.sortedBy { it.group } else l }
 
     private fun refreshTabs() {
-        findViewById<android.widget.TextView>(R.id.tsTitle).text = "${tabs.size} Open Tabs"
-        listOf(R.id.tsChip0, R.id.tsChip1, R.id.tsChip2, R.id.tsChip3, R.id.tsChip4).forEachIndexed { i, id ->
-            val chip = findViewById<android.widget.TextView>(id)
-            chip.setBackgroundResource(if (i == tabFilter) R.drawable.bg_ts_chip_on else R.drawable.bg_ts_chip)
-            chip.setTextColor(if (i == tabFilter) 0xFF0B2A5B.toInt() else 0xFFE3E5EC.toInt())
-            if (i == 0) chip.text = "All (${tabs.size})"
-            chip.setOnClickListener { if (i == 4) showRecent() else { tabFilter = i; tabAdapter.notifyDataSetChanged(); refreshTabs() } }
-        }
+        val count = findViewById<android.widget.TextView>(R.id.tsTitle)
+        count.text = tabs.size.toString()
+        val groups = findViewById<View>(R.id.tsGroups)
+        count.setBackgroundResource(R.drawable.bg_ts_count)
+        (count.parent as View).setBackgroundResource(R.drawable.bg_ts_seg)
+        groups.setBackgroundResource(if (groupView) R.drawable.bg_ts_on else 0)
+    }
+
+    private fun showGroups(on: Boolean) {
+        groupView = on
+        tabAdapter.notifyDataSetChanged()
     }
 
     private fun showRecent() {
@@ -1039,65 +1032,50 @@ class MainActivity : AppCompatActivity() {
         val list = tabs.toList()
         val picked = BooleanArray(list.size)
         val name = android.widget.EditText(this).apply { hint = "Group name (empty removes)" }
-        android.app.AlertDialog.Builder(this).setTitle("Tab Groups").setView(name)
+        android.app.AlertDialog.Builder(this).setTitle("New tab group").setView(name)
             .setMultiChoiceItems(list.map { it.title.ifBlank { it.url } }.toTypedArray(), picked) { _, i, on -> picked[i] = on }
             .setPositiveButton("Save") { _, _ ->
                 list.forEachIndexed { i, t -> if (picked[i]) t.group = name.text.toString().trim() }
-                tabFilter = 3; tabAdapter.notifyDataSetChanged(); refreshTabs()
+                showGroups(true)
             }
             .setNegativeButton("Cancel", null).show()
     }
 
-    private fun applyMute(t: Tab) = t.webView.evaluateJavascript(
-        "window.__pjMute=${t.muted};document.querySelectorAll('video,audio').forEach(function(m){m.muted=window.__pjMute});" +
-            "if(!window.__pjMuteOn){window.__pjMuteOn=1;document.addEventListener('play',function(e){if(window.__pjMute)e.target.muted=true},true)}", null)
-
-    private fun toggleMute(t: Tab) { t.muted = !t.muted; applyMute(t); tabAdapter.notifyDataSetChanged() }
-
     private fun setupTabTools() {
         if (tabMenuReady) return
         tabMenuReady = true
-        findViewById<android.widget.EditText>(R.id.tsSearch).addTextChangedListener(object : android.text.TextWatcher {
+        tabAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
+            override fun onChanged() { refreshTabs() }
+        })
+        val search = findViewById<android.widget.EditText>(R.id.tsSearch)
+        search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) { tabQuery = s.toString().trim(); tabAdapter.notifyDataSetChanged() }
         })
-        fun newTab(incognito: Boolean) { createTab(Prefs.home, incognito); closeTabSwitcher() }
-        findViewById<View>(R.id.tsNew).setOnClickListener { newTab(false) }
-        tabAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
-            override fun onChanged() { refreshTabs() }
-        })
-        findViewById<View>(R.id.tsNewB).setOnClickListener { newTab(false) }
-        findViewById<View>(R.id.tsPrivateB).setOnClickListener { newTab(true) }
-        findViewById<View>(R.id.tsGroupB).setOnClickListener { groupTabs() }
-        findViewById<View>(R.id.tsCloseB).setOnClickListener {
-            android.app.AlertDialog.Builder(this).setTitle("Close all tabs?")
-                .setPositiveButton("Close all") { _, _ -> tabs.toList().forEach { closeTab(it) }; closeTabSwitcher() }
-                .setNegativeButton("Cancel", null).show()
-        }
-        findViewById<View>(R.id.tsMic).setOnClickListener {
-            try {
-                voiceSearch.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-            } catch (_: Exception) { Toast.makeText(this, "Voice search is not available", Toast.LENGTH_SHORT).show() }
-        }
-        findViewById<android.widget.EditText>(R.id.tsSearch).setOnEditorActionListener { v, action, _ ->
+        search.setOnEditorActionListener { v, action, _ ->
             val q = v.text.toString().trim()
             if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH && q.isNotEmpty()) {
                 (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
                 createTab(resolveInput(q)); closeTabSwitcher(); true
             } else false
         }
+        fun newTab(incognito: Boolean) { createTab(Prefs.home, incognito); closeTabSwitcher() }
+        findViewById<View>(R.id.tsNew).setOnClickListener { newTab(false) }
+        findViewById<View>(R.id.tsTitle).setOnClickListener { if (groupView) showGroups(false) else closeTabSwitcher() }
+        findViewById<View>(R.id.tsGroups).setOnClickListener { showGroups(true) }
         findViewById<View>(R.id.tsMenu).setOnClickListener { v ->
             val menu = android.widget.PopupMenu(this, v)
-            listOf("New tab", "New Incognito tab", "Close all tabs", "Select tabs", "Delete browsing data", "Settings")
+            listOf("New tab", "New Incognito tab", "New tab group", "Close all tabs", "Select tabs", "Recently closed", "Delete browsing data", "Settings")
                 .forEachIndexed { i, t -> menu.menu.add(0, i, i, t) }
             menu.setOnMenuItemClickListener {
                 when (it.itemId) {
                     0 -> newTab(false)
                     1 -> newTab(true)
-                    2 -> { tabs.toList().forEach { t -> closeTab(t) }; closeTabSwitcher() }
-                    3 -> selectTabs()
+                    2 -> groupTabs()
+                    3 -> { tabs.toList().forEach { t -> closeTab(t) }; closeTabSwitcher() }
+                    4 -> selectTabs()
+                    5 -> showRecent()
                     else -> startInternal(Intent(this, SettingsActivity::class.java))
                 }
                 true

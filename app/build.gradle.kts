@@ -11,9 +11,9 @@ android {
         applicationId = "com.pj.browser"
         minSdk = 24
         targetSdk = 34
-        versionCode = 25
+        versionCode = 26
         resourceConfigurations += "en"
-        versionName = "1.21.0"
+        versionName = "1.22.0"
     }
 
     signingConfigs {

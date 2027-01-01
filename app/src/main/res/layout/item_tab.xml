@@ -1,14 +1,12 @@
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/card" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_margin="6dp" app:cardBackgroundColor="#2A2C33" app:cardCornerRadius="22dp" app:cardElevation="0dp" app:strokeWidth="1dp">
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/card" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_margin="8dp" app:cardCornerRadius="24dp" app:cardElevation="0dp">
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-<LinearLayout android:layout_width="match_parent" android:layout_height="58dp" android:gravity="center_vertical" android:paddingStart="10dp">
-<ImageView android:id="@+id/icon" android:layout_width="28dp" android:layout_height="28dp"/>
-<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingHorizontal="8dp">
-<TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="#E3E5EC" android:textSize="14sp" android:textStyle="bold"/>
-<TextView android:id="@+id/domain" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="#9A9DA6" android:textSize="12sp"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:paddingStart="12dp">
+<ImageView android:id="@+id/icon" android:layout_width="22dp" android:layout_height="22dp"/>
+<TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:singleLine="true" android:requiresFadingEdge="horizontal" android:textSize="15sp"/>
+<ImageButton android:id="@+id/close" android:layout_width="40dp" android:layout_height="40dp" android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_close" android:contentDescription="Close tab"/>
 </LinearLayout>
-<ImageView android:id="@+id/mute" android:layout_width="30dp" android:layout_height="30dp" android:padding="5dp" android:contentDescription="Mute tab"/>
-<ImageButton android:id="@+id/close" android:layout_width="36dp" android:layout_height="36dp" android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_close" app:tint="#E3E5EC" android:contentDescription="Close tab"/>
-</LinearLayout>
-<ImageView android:id="@+id/thumb" android:layout_width="match_parent" android:layout_height="200dp" android:layout_margin="6dp" android:scaleType="centerCrop" android:background="#121318" android:contentDescription="Tab preview"/>
+<com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="190dp" android:layout_marginHorizontal="6dp" android:layout_marginBottom="6dp" app:cardCornerRadius="18dp" app:cardElevation="0dp" app:cardBackgroundColor="#121318">
+<ImageView android:id="@+id/thumb" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="Tab preview"/>
+</com.google.android.material.card.MaterialCardView>
 </LinearLayout>
 </com.google.android.material.card.MaterialCardView>
